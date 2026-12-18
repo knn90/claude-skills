@@ -11,25 +11,30 @@ This is one long-lived session named `em`. It is compacted, never cleared. Every
 
 ## Config
 
-This skill is shared across machines; everything machine-specific lives in `~/.config/em/` and is written only there:
+This skill is shared across machines; everything machine-specific lives in `~/.config/em/`, written by `setup.sh`:
 
-- `config.md`: the user's name, `<workspace>`, `<wiki>`, `<local>` dir, default gh account, extra sweep sources, and **project rules**.
-- `guard-patterns`: one extended regex per line; the wiki's pre-commit hook rejects staged text matching any of them.
+- `config`: shell variables. `EM_WORKSPACE`, `EM_WIKI`, `EM_LOCAL_DIR` are the `<workspace>`, `<wiki>`, `<local>` below; `EM_WIKI_MODE` is `repo` (wiki is its own git repo) or `folder` (wiki is a folder inside a repo, such as a home repo). `bash ~/.claude/skills/em/setup.sh --help` documents every variable.
+- `rules.md`: free-form rules and extra sweep sources. Edit it when the user states a new rule.
+- `guard-patterns`: one regex per line; the guard rejects wiki commits matching any of them.
 
-### Project rules
+### Projects
 
-Every project in `<workspace>` is tracked unless `config.md` gives it a rule:
+A **project** is a git repo in `<workspace>`, or a folder matching `EM_PROJECT_GLOBS` inside one (a home repo holding many projects). `bash ~/.claude/skills/em/sweep.sh --list` prints their ids. Every project is tracked unless the config gives it a rule:
 
-- `ignore`: invisible to EM. Sweeps pass it to `--skip`; the wiki holds nothing about it.
-- `local-only`: tracked, with every page, source and claim about it (repo, tickets, people, organisation) inside `<wiki>/<local>/`. Its identifying names belong in `guard-patterns`.
-- Free-form lines (gh account, ticket system, cloud routines allowed or not, spec flow or not) bind every action on that project.
+- `EM_IGNORE`: invisible to EM. Sweeps skip it; the wiki holds nothing about it.
+- `EM_LOCAL_ONLY`: tracked, with every page, source and claim about it (repo, tickets, people, organisation) inside `<wiki>/<local>/`. Its identifying names belong in `guard-patterns`.
+- `rules.md` sections (gh account, ticket system, cloud routines allowed or not, spec flow or not) bind every action on that project.
 
 ## Start
 
-1. If `~/.config/em/config.md` is missing or `$ARGUMENTS` is `setup`, read [SETUP.md](SETUP.md) and follow it.
-2. Read `config.md`. Confirm the working directory is `<workspace>`; if not, tell the user to restart there.
+1. If `~/.config/em/config` is missing or `$ARGUMENTS` is `setup`, run **Setup**.
+2. Read `config` and `rules.md`. Confirm the working directory is `<workspace>`; if not, tell the user to restart there.
 3. **Query** the wiki: read `<wiki>/CLAUDE.md`, `<wiki>/index.md` and `<wiki>/<local>/index.md`.
 4. If `<wiki>/<local>/days/<today>.md` is missing, run **Plan**. Otherwise act on `$ARGUMENTS`: `plan` → Plan, `sweep` → Sweep, `lint` → Lint, empty → ask what's next.
+
+## Setup
+
+Offer two routes: the user runs `bash ~/.claude/skills/em/setup.sh` in a terminal and answers its prompts, or you interview them in chat, one question per variable in `setup.sh --help` (current values as defaults), then run it as `EM_...=... bash ~/.claude/skills/em/setup.sh --defaults`. Done when the script prints "guard self-test passed".
 
 ## Plan
 
@@ -44,12 +49,12 @@ The daily plan is a **query** whose answer is worth keeping.
 
 Delegate to one background subagent. Brief it to:
 
-- run `bash ~/.claude/skills/em/sweep.sh <workspace> --skip <each ignore project>`;
-- run every extra sweep source in `config.md`;
+- run `bash ~/.claude/skills/em/sweep.sh`;
+- run every extra sweep source in `rules.md`;
 - list wiki claims about open work dated more than 7 days ago with no newer claim;
 - write the report to `<local>/raw/<today>-sweep.md` as metadata only: repo, branch, PR title, ticket key, status, dirty/stash/unpushed counts.
 
-Done when the report has a section for every swept repo and every extra source. **Ingest** it, then relay, leading with stalled work: dirty trees, stashes, unpushed branches, in-progress rebases, open PRs awaiting action, stale claims.
+Done when the report has a section for every project in `sweep.sh --list` and every extra source. **Ingest** it, then relay, leading with stalled work: dirty trees, stashes, unpushed branches, in-progress rebases, open PRs awaiting action, stale claims.
 
 ## Delegate
 
@@ -78,7 +83,7 @@ Three operations keep it alive:
 - **Query.** Before a decision, a plan, and before briefing a subagent, read the indexes and the pages they point to. If the answer you build is worth keeping, file it as a page.
 - **Lint.** Weekly, or on `/em lint`, delegate a pass that finds contradictions, orphan pages, missing links, claims newer sources have overtaken, and project-rule breaches (`local-only` content outside `<local>/`, any trace of an `ignore` project). Done when every page has been checked; relay the findings and fix the ones the user accepts.
 
-Commit the wiki after each ingest with a one-line message. Push to `origin` when the user asks.
+Commit the wiki after each ingest with a one-line message; in `folder` mode commit only the wiki's paths (`git commit -- <wiki>`). Push when the user asks.
 
 ## After friction
 

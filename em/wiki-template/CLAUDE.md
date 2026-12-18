@@ -6,7 +6,7 @@ The memory of the `/em` skill: a folder of interlinked markdown pages that outli
 
 - `index.md`: every shared page with a `[[link]]` and a one-line summary, grouped by category.
 - `raw/`: shared sources (subagent reports, sweep outputs) saved once as `YYYY-MM-DD-<slug>.md`.
-- `local/`: git-ignored, never leaves this machine. Holds everything about `local-only` projects (see `~/.config/em/config.md`: repo, tickets, colleagues, team, organisation) and anything mixing them with other work, such as daily plans and full sweeps. Mirrors the top level: `local/index.md`, `local/raw/`, plus `local/days/YYYY-MM-DD.md` for daily plans.
+- `local/`: git-ignored, never leaves this machine. Holds everything about `local-only` projects (`EM_LOCAL_ONLY` in `~/.config/em/config`: repo, tickets, colleagues, team, organisation) and anything mixing them with other work, such as daily plans and full sweeps. Mirrors the top level: `local/index.md`, `local/raw/`, plus `local/days/YYYY-MM-DD.md` for daily plans.
 - Every other `.md` file is a page. Projects with an `ignore` rule get no page anywhere.
 
 A page covers one thing: a project, a decision, a recurring problem, a preference, a person. Name it in kebab-case after that thing (`checkout-flow.md`). Link related pages with `[[page-name]]`, from both ends. A page about a `local-only` project lives in `local/`; another page may link into `local/`, but never quotes it.
@@ -30,4 +30,4 @@ A project page ends with an `## Open` section: one dated claim per unfinished it
 
 ## Commits
 
-Commit after each ingest, one line: `ingest: <what>`. A pre-commit hook in `.githooks/` rejects staged files under `local/` and staged text matching `~/.config/em/guard-patterns`; on rejection, move the content into `local/`.
+Commit after each ingest, one line: `ingest: <what>`. The em guard (a pre-commit hook) rejects staged files under `local/` and staged text matching `~/.config/em/guard-patterns`; on rejection, move the content into `local/`.

@@ -13,20 +13,20 @@ gh repo clone knn90/claude-skills
 ./claude-skills/install.sh
 claude plugin marketplace add mattpocock/skills
 claude plugin install mattpocock-skills@mattpocock
-cd <your workspace> && claude -n em   # then: /em setup
+bash ~/.claude/skills/em/setup.sh     # in a terminal
+cd <your workspace> && claude -n em   # then: /em
 ```
 
-`/em setup` interviews you, writes `~/.config/em/config.md` + `~/.config/em/guard-patterns`, and creates the wiki from `em/wiki-template/` (steps: `em/SETUP.md`).
+`setup.sh` asks for your workspace, how projects are laid out (a folder of repos, or project folders inside a home repo), where the wiki lives (its own repo, or a folder in an existing repo), and per-project rules. Re-run it any time; `setup.sh --help` lists every setting. You can also run `/em setup` and answer in chat.
 
 ### Per-machine config (never in this repo)
 
-- `~/.config/em/config.md`: name, paths, gh accounts, sweep sources, project rules. See `em/config.example.md`.
-- `~/.config/em/guard-patterns`: regexes the pre-commit hooks (wiki and this repo) reject.
+`~/.config/em/`: `config` (settings), `rules.md` (free-form project rules, extra sweep sources), `guard-patterns` (regexes the wiki guard rejects).
 
 ### Project rules
 
-All projects are tracked by default. Add a rule per project in `config.md`:
+All projects are tracked by default. Per project:
 
-- `ignore`: never swept, never written about.
-- `local-only`: tracked, but notes stay in the wiki's git-ignored local dir.
-- free-form: gh account, ticket system, no cloud routines, etc.
+- ignore: never swept, never written about.
+- local-only: tracked, but notes stay in the wiki's git-ignored local dir.
+- free-form in `rules.md`: gh account, ticket system, no cloud routines, etc.

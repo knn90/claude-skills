@@ -14,4 +14,4 @@ for skill in em; do
 done
 git -C "$here" config core.hooksPath .githooks
 echo "next: claude plugin marketplace add mattpocock/skills && claude plugin install mattpocock-skills@mattpocock"
-echo "then: cd <your workspace> && claude -n em, and run /em setup"
+echo "then: bash ~/.claude/skills/em/setup.sh"
