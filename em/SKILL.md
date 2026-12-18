@@ -11,7 +11,7 @@ This is one long-lived session named `em`. It is compacted, never cleared. Every
 
 ## Config
 
-This skill is shared across machines; everything machine-specific lives in `~/.config/em/`, written by `setup.sh`:
+This skill is shared across machines; everything machine-specific lives in `<config>` (`$EM_CONFIG_DIR`, default `~/.config/em`), written by `setup.sh`:
 
 - `config`: shell variables. `EM_WORKSPACE`, `EM_WIKI`, `EM_LOCAL_DIR` are the `<workspace>`, `<wiki>`, `<local>` below; `EM_WIKI_MODE` is `repo` (wiki is its own git repo) or `folder` (wiki is a folder inside a repo, such as a home repo). `bash ~/.claude/skills/em/setup.sh --help` documents every variable.
 - `rules.md`: free-form rules and extra sweep sources. Edit it when the user states a new rule.
@@ -27,7 +27,7 @@ A **project** is a git repo in `<workspace>`, or a folder matching `EM_PROJECT_G
 
 ## Start
 
-1. If `~/.config/em/config` is missing or `$ARGUMENTS` is `setup`, run **Setup**.
+1. If `<config>/config` is missing or `$ARGUMENTS` is `setup`, run **Setup**.
 2. Read `config` and `rules.md`. Confirm the working directory is `<workspace>`; if not, tell the user to restart there.
 3. **Query** the wiki: read `<wiki>/CLAUDE.md`, `<wiki>/index.md` and `<wiki>/<local>/index.md`.
 4. If `<wiki>/<local>/days/<today>.md` is missing, run **Plan**. Otherwise act on `$ARGUMENTS`: `plan` → Plan, `sweep` → Sweep, `lint` → Lint, empty → ask what's next.

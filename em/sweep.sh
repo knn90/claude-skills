@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-CONFIG="${EM_CONFIG:-$HOME/.config/em/config}"
+CONFIG="${EM_CONFIG:-${EM_CONFIG_DIR:-$HOME/.config/em}/config}"
 [ -f "$CONFIG" ] || { echo "sweep.sh: $CONFIG missing; run setup.sh" >&2; exit 2; }
 . "$CONFIG"
 ROOT="${EM_WORKSPACE%/}"
@@ -71,9 +71,11 @@ repo_state() {
     echo "no upstream"
   fi
   echo "stashes: $(git -C "$repo" stash list | wc -l | tr -d ' ')"
+  local busy=""
   for op in MERGE_HEAD rebase-merge rebase-apply CHERRY_PICK_HEAD; do
-    [ -e "$git_dir/$op" ] && echo "IN PROGRESS: $op"
+    [ -e "$git_dir/$op" ] && busy="$busy $op"
   done
+  echo "in progress (merge/rebase/cherry-pick): ${busy:-none}"
   echo "last commit: $(git -C "$repo" log -1 --format='%ad %s' --date=short 2>/dev/null)"
 }
 
@@ -93,7 +95,7 @@ sweep_single() {
   local repo="$1"
   echo; echo "## $(id_of "$repo")"
   repo_state "$repo"
-  echo "uncommitted files: $(git -C "$repo" status --porcelain | wc -l | tr -d ' ')"
+  echo "uncommitted files (working tree on current branch): $(git -C "$repo" status --porcelain | wc -l | tr -d ' ')"
   echo "### local branches (empty upstream or ahead = unpushed)"
   git -C "$repo" for-each-ref --sort=-committerdate --count=8 \
     --format='- %(refname:short) (%(committerdate:short)) upstream=%(upstream:short) %(upstream:track)' refs/heads
@@ -122,7 +124,7 @@ sweep_multi() {
     ignored "$(id_of "$p")" && continue
     rel="${p#$repo/}"
     echo; echo "## $(id_of "$p")"
-    echo "uncommitted files: $(git -C "$repo" status --porcelain -- "$rel" | wc -l | tr -d ' ')"
+    echo "uncommitted files (working tree on current branch): $(git -C "$repo" status --porcelain -- "$rel" | wc -l | tr -d ' ')"
     echo "### local branches touching it (vs ${base:-?})"
     git -C "$repo" for-each-ref --sort=-committerdate --count=20 --format='%(refname:short)' refs/heads | while read -r br; do
       [ -n "$base" ] && [ "$br" != "${base#origin/}" ] || continue

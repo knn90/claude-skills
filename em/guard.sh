@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-patterns_file="${EM_GUARD_PATTERNS:-$HOME/.config/em/guard-patterns}"
+patterns_file="${EM_GUARD_PATTERNS:-${EM_CONFIG_DIR:-$HOME/.config/em}/guard-patterns}"
 local_dir="$(git config em.localdir || echo local)"
 scope="$(git config em.wikidir || echo .)"
 

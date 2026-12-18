@@ -8,7 +8,7 @@ usage: setup.sh [--defaults]
 Configures the em skill on this machine. Re-run any time; current values are the defaults.
 --defaults  answer every prompt with its default (pre-set any value through the env vars below)
 
-Writes ~/.config/em/config, rules.md, guard-patterns, and creates the wiki.
+Writes config, rules.md, guard-patterns to $EM_CONFIG_DIR (default ~/.config/em), and creates the wiki.
 
   EM_NAME           your name
   EM_WORKSPACE      folder holding your projects (a folder of repos, or a home repo)
@@ -33,7 +33,7 @@ case "${1:-}" in
 esac
 
 SKILL="$(cd "$(dirname "$0")" && pwd)"
-DIR="$HOME/.config/em"
+DIR="${EM_CONFIG_DIR:-$HOME/.config/em}"
 CONFIG="$DIR/config"
 VARS="EM_NAME EM_WORKSPACE EM_WIKI_MODE EM_WIKI EM_LOCAL_DIR EM_GH_DEFAULT EM_PROJECT_GLOBS EM_IGNORE EM_LOCAL_ONLY"
 mkdir -p "$DIR"

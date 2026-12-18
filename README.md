@@ -19,6 +19,10 @@ cd <your workspace> && claude -n em   # then: /em
 
 `setup.sh` asks for your workspace, how projects are laid out (a folder of repos, or project folders inside a home repo), where the wiki lives (its own repo, or a folder in an existing repo), and per-project rules. Re-run it any time; `setup.sh --help` lists every setting. You can also run `/em setup` and answer in chat.
 
+### Test
+
+`em/test/e2e.sh` runs real headless `/em sweep` and `/em plan` sessions in a throwaway workspace (home repo + standalone repo, one local-only and one ignored project) and checks the wiki they leave. Uses your Claude account; a few minutes.
+
 ### Per-machine config (never in this repo)
 
 `~/.config/em/`: `config` (settings), `rules.md` (free-form project rules, extra sweep sources), `guard-patterns` (regexes the wiki guard rejects).
