@@ -8,9 +8,8 @@ Lives at `~/.config/em/config.md`. Never commit it.
 - Local-only dir: local
 - Default gh account: alex-personal
 
-## Sweep sources
+## Extra sweep sources
 
-- `bash ~/.claude/skills/em/sweep.sh <workspace> --skip <ignored repos>` (always)
 - Atlassian MCP `searchJiraIssuesUsingJql`: `assignee = currentUser() AND statusCategory != Done` → key, summary, status
 
 ## Project rules

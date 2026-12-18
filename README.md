@@ -9,14 +9,14 @@ Long-lived EM session: sweeps every repo in your workspace, plans the day, remem
 ### Install on a new machine
 
 ```sh
-gh repo clone knn90/claude-skills ~/Workspace/claude-skills
-~/Workspace/claude-skills/install.sh
+gh repo clone knn90/claude-skills
+./claude-skills/install.sh
 claude plugin marketplace add mattpocock/skills
 claude plugin install mattpocock-skills@mattpocock
-cd ~/Workspace && claude -n em   # then: /em setup
+cd <your workspace> && claude -n em   # then: /em setup
 ```
 
-`/em setup` interviews you, writes `~/.config/em/config.md` + `~/.config/em/guard-patterns`, and creates the wiki from `em/wiki-template/`.
+`/em setup` interviews you, writes `~/.config/em/config.md` + `~/.config/em/guard-patterns`, and creates the wiki from `em/wiki-template/` (steps: `em/SETUP.md`).
 
 ### Per-machine config (never in this repo)
 
