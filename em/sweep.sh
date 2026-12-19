@@ -140,8 +140,9 @@ sweep_multi() {
   done <<< "$projects"
 }
 
+[ -d "$ROOT" ] || { echo "sweep.sh: workspace $ROOT does not exist; fix EM_WORKSPACE (setup.sh)" >&2; exit 2; }
 [ "$MODE" = sweep ] && echo "# EM sweep — $ROOT, $(date '+%a %Y-%m-%d %H:%M')"
-repos | while read -r repo; do
+out="$(repos | while read -r repo; do
   ignored "$(id_of "$repo")" && continue
   projects="$(projects_in "$repo")"
   if [ "$MODE" = --list ]; then
@@ -153,4 +154,6 @@ repos | while read -r repo; do
     continue
   fi
   if [ -n "$projects" ]; then sweep_multi "$repo" "$projects"; else sweep_single "$repo"; fi
-done
+done)"
+[ -n "$out" ] || { echo "sweep.sh: no projects found under $ROOT; check EM_WORKSPACE and EM_IGNORE in $CONFIG" >&2; exit 1; }
+printf '%s\n' "$out"

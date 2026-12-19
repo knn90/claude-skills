@@ -11,7 +11,7 @@ Configures the em skill on this machine. Re-run any time; current values are the
 Writes config, rules.md, guard-patterns to $EM_CONFIG_DIR (default ~/.config/em), and creates the wiki.
 
   EM_NAME           your name
-  EM_WORKSPACE      folder holding your projects (a folder of repos, or a home repo)
+  EM_WORKSPACE      top folder containing all your repos, including the wiki (a folder of repos, or a home repo)
   EM_WIKI_MODE      repo = wiki is its own git repo; folder = wiki is a folder inside an existing repo
   EM_WIKI           wiki path
   EM_WIKI_REMOTE    git remote of the wiki (owner/repo or URL); cloned when the wiki path is empty.
@@ -76,8 +76,20 @@ ask EM_NAME "Your name" "${EM_NAME:-$(id -un)}"
 ws_default="$PWD"
 if top="$(git rev-parse --show-toplevel 2>/dev/null)"; then ws_default="$(dirname "$top")"; fi
 [ "$ws_default" = "$HOME" ] && [ -d "$HOME/Workspace" ] && ws_default="$HOME/Workspace"
-ask EM_WORKSPACE "Workspace (folder holding your projects)" "${EM_WORKSPACE:-$ws_default}"
-EM_WORKSPACE="$(abspath "$EM_WORKSPACE")"
+while :; do
+  ask EM_WORKSPACE "Workspace: the top folder containing all your repos, including the wiki (not a project folder)" "${EM_WORKSPACE:-$ws_default}"
+  EM_WORKSPACE="${EM_WORKSPACE/#\~/$HOME}"
+  if [ ! -d "$EM_WORKSPACE" ]; then
+    echo "  $EM_WORKSPACE does not exist" >&2
+  elif [ -z "$(find "$EM_WORKSPACE" -maxdepth 4 -name .git \( -type d -o -type f \) -not -path '*/node_modules/*' 2>/dev/null | head -1)" ]; then
+    echo "  no git repos within 4 levels of $EM_WORKSPACE; pick the folder that contains your repos" >&2
+  else
+    break
+  fi
+  [ "$DEFAULTS" = 1 ] && die "bad EM_WORKSPACE: $EM_WORKSPACE"
+  EM_WORKSPACE=""
+done
+EM_WORKSPACE="$(cd "$EM_WORKSPACE" && pwd -P)"
 
 echo
 echo "Git repos in $EM_WORKSPACE:"
