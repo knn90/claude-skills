@@ -20,7 +20,8 @@ Writes config, rules.md, guard-patterns to $EM_CONFIG_DIR (default ~/.config/em)
   EM_GH_DEFAULT     gh account for repos whose remote names no logged-in account
   EM_PROJECT_GLOBS  project folders inside a repo, globs relative to the workspace ("apps/* libs/*");
                     empty = each git repo is one project
-  EM_IGNORE         projects EM never sweeps or writes about (space-separated ids from `sweep.sh --list`)
+  EM_IGNORE         projects EM never sweeps or writes about (space-separated ids from `sweep.sh --list`;
+                    an entry ending in / covers every project under that folder, e.g. Learn/)
   EM_LOCAL_ONLY     projects whose notes stay in the local dir
   EM_GUARD_EXTRA    extra regex the guard rejects in wiki commits (ticket prefixes, org names)
 EOF
@@ -124,7 +125,7 @@ echo
 echo "Projects:"
 EM_CONFIG="$CONFIG" bash "$SKILL/sweep.sh" --list | sed 's/^/  /'
 echo
-ask EM_IGNORE "Projects to ignore (space-separated)" "$EM_IGNORE"
+ask EM_IGNORE "Projects to ignore, never swept or written about (space-separated ids; folder/ covers all under it)" "$EM_IGNORE"
 ask EM_LOCAL_ONLY "Local-only projects, notes kept in the wiki's $EM_LOCAL_DIR/ and never pushed (space-separated ids from the list above)" "$EM_LOCAL_ONLY"
 write_config
 
@@ -157,10 +158,10 @@ if grep -qs '^# EM wiki schema' "$EM_WIKI/CLAUDE.md"; then
 else
   cp -R "$SKILL/wiki-template/." "$EM_WIKI/"
   for f in CLAUDE.md index.md .gitignore; do sedi "s#local/#$EM_LOCAL_DIR/#g" "$EM_WIKI/$f"; done
-  mkdir -p "$EM_WIKI/$EM_LOCAL_DIR/raw" "$EM_WIKI/$EM_LOCAL_DIR/days"
-  echo "# Local index" > "$EM_WIKI/$EM_LOCAL_DIR/index.md"
   new_wiki=1
 fi
+mkdir -p "$EM_WIKI/$EM_LOCAL_DIR/raw" "$EM_WIKI/$EM_LOCAL_DIR/days"
+[ -f "$EM_WIKI/$EM_LOCAL_DIR/index.md" ] || echo "# Local index" > "$EM_WIKI/$EM_LOCAL_DIR/index.md"
 
 if [ "$EM_WIKI_MODE" = repo ]; then
   root="$EM_WIKI"

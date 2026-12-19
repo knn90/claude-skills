@@ -13,6 +13,7 @@ in_list() {
   local x="$1" item; shift
   for item in "$@"; do
     { [ "$x" = "$item" ] || [ "${x##*/}" = "$item" ]; } && return 0
+    case "$item" in */) case "$x/" in "$item"*) return 0 ;; esac ;; esac
   done
   return 1
 }
