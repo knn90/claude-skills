@@ -25,7 +25,13 @@ Manual route: `./install.sh`, `claude plugin marketplace add mattpocock/skills &
 First session, from your workspace:
 
 ```sh
-cd ~/Workspace && claude -n em    # then type /em
+cd ~/Workspace && claude -n em
+```
+
+Inside the Claude session, call the em skill:
+
+```
+/em
 ```
 
 Started plain `claude` instead? Run `/rename em` in that session. em is one long-lived session: compacted, never cleared, so don't `/clear` it.
