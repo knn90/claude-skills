@@ -7,3 +7,5 @@ Shared pages. Local-only notes and daily plans: [[local/index]] (never pushed).
 ## Decisions
 
 ## Preferences
+
+## Archived

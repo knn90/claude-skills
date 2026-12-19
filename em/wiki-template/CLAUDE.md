@@ -23,6 +23,7 @@ The wiki is a historical record. It never claims to describe how things are now,
 - When a claim concerns code, cite the commit it was true at, with its repo: "As of `owner/app@abc1234`, onboarding has no skip button."
 - Write every claim about code with a date or commit beside it, never a bare "currently", "now" or "is".
 - When something changes, add a new dated claim below and mark the old one `~~superseded 2026-12-20~~`. Leave the old one as written.
+- Never delete a page or a claim. When a project ends (repo deleted, archived, abandoned), add a dated claim to its page ("On 2026-12-19, the user deleted the repo"), supersede its open items, and move its index line under `## Archived`. The only removals are the ones a project rule demands: every trace of an `ignore` project, and `local-only` content moved into the local dir.
 
 ## Open work
 

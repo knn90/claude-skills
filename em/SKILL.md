@@ -80,7 +80,7 @@ Keep your memory in the wiki at `<wiki>`. Its conventions (page layout, dated cl
 
 Three operations keep it alive:
 
-- **Ingest.** When you learn something durable (a decision, a correction from the user, a subagent's finding, a status change), update every page it touches and its index, not only a new page.
+- **Ingest.** When you learn something durable (a decision, a correction from the user, a subagent's finding, a status change), update every page it touches and its index, not only a new page. Never delete a page: a project that ends gets a dated claim and moves to `## Archived` in the index.
 - **Query.** Before a decision, a plan, and before briefing a subagent, read the indexes and the pages they point to. If the answer you build is worth keeping, file it as a page.
 - **Lint.** Weekly, or on `/em lint`, delegate a pass that finds contradictions, orphan pages, missing links, claims newer sources have overtaken, and project-rule breaches (`local-only` content outside `<local>/`, any trace of an `ignore` project). Done when every page has been checked; relay the findings and fix the ones the user accepts.
 
