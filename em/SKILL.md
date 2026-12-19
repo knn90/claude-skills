@@ -29,6 +29,7 @@ A **project** is a git repo in `<workspace>`, or a folder matching `EM_PROJECT_G
 
 1. If `<config>/config` is missing or `$ARGUMENTS` is `setup`, run **Setup**.
 2. Read `config` and `rules.md`. Confirm the working directory is `<workspace>`; if not, tell the user to restart there.
+   On the first `/em` (no page yet in `<local>/days/`), remind the user that `em` resumes the session by name: if they did not start with `claude -n em`, they run `/rename em` now.
 3. **Query** the wiki: read `<wiki>/CLAUDE.md`, `<wiki>/index.md` and `<wiki>/<local>/index.md`.
 4. If `<wiki>/<local>/days/<today>.md` is missing, run **Plan**. Otherwise act on `$ARGUMENTS`: `plan` → Plan, `sweep` → Sweep, `lint` → Lint, empty → ask what's next.
 

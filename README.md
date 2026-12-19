@@ -20,6 +20,25 @@ Manual route: `./install.sh`, `claude plugin marketplace add mattpocock/skills &
 
 `setup.sh` asks for your workspace, how projects are laid out (a folder of repos, or project folders inside a home repo), where the wiki lives, its git remote, and per-project rules. The wiki defaults to its own repo at `<workspace>/em-wiki`, outside every project; give a remote (`owner/em-wiki`) and setup clones it, or creates a fresh wiki if the remote is empty. Folder mode (wiki inside an existing repo) is opt-in only. Re-run it any time; `setup.sh --help` lists every setting. You can also run `/em setup` and answer in chat.
 
+### Daily use
+
+First session, from your workspace:
+
+```sh
+cd ~/Workspace && claude -n em    # then type /em
+```
+
+Started plain `claude` instead? Run `/rename em` in that session. em is one long-lived session: compacted, never cleared, so don't `/clear` it.
+
+After that, the `em` shell shortcut (the wizard can add it) resumes it: `em() { cd ~/Workspace && claude --resume em "$@"; }`.
+
+The first `/em` each day sweeps every project and plans the day. Inside the session, hand it tasks in plain words, or run:
+
+- `/em plan`: plan the day
+- `/em sweep`: fresh status of every project
+- `/em lint`: wiki health check (weekly)
+- `/em setup`: change settings
+
 ### Test
 
 `em/test/e2e.sh` runs real headless `/em sweep` and `/em plan` sessions in a throwaway workspace (home repo + standalone repo, one local-only and one ignored project) and checks the wiki they leave. Uses your Claude account; a few minutes.
