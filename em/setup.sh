@@ -104,7 +104,11 @@ if [ "$EM_WIKI_MODE" = repo ] && [ -n "$EM_WIKI_REMOTE" ] && [ ! -d "$EM_WIKI/.g
 fi
 
 wiki_local="$(sed -nE 's#^([^.#!*][^/*]*)/$#\1#p' "$EM_WIKI/.gitignore" 2>/dev/null | head -1 || true)"
-ask EM_LOCAL_DIR "Local-only dir inside the wiki (git-ignored)" "${EM_LOCAL_DIR:-${wiki_local:-local}}"
+case "${EM_LOCAL_DIR:-}" in ""|*/*|.*) EM_LOCAL_DIR="" ;; esac
+while :; do
+  ask EM_LOCAL_DIR "Name of the wiki's private subfolder, git-ignored, for local-only notes (a folder name, not a project)" "${EM_LOCAL_DIR:-${wiki_local:-local}}"
+  case "$EM_LOCAL_DIR" in ""|*/*|.*|*" "*) echo "  must be a plain folder name like 'local' or 'work'" >&2; [ "$DEFAULTS" = 1 ] && die "bad EM_LOCAL_DIR" ;; *) break ;; esac
+done
 
 accounts="$(gh auth status 2>/dev/null | sed -nE 's/.*account ([^ ]+).*/\1/p' | paste -sd ' ' - || true)"
 ask EM_GH_DEFAULT "Default gh account (logged in: ${accounts:-none})" "${EM_GH_DEFAULT:-${accounts%% *}}"
@@ -121,7 +125,7 @@ echo "Projects:"
 EM_CONFIG="$CONFIG" bash "$SKILL/sweep.sh" --list | sed 's/^/  /'
 echo
 ask EM_IGNORE "Projects to ignore (space-separated)" "$EM_IGNORE"
-ask EM_LOCAL_ONLY "Projects whose notes stay local-only (space-separated)" "$EM_LOCAL_ONLY"
+ask EM_LOCAL_ONLY "Local-only projects, notes kept in the wiki's $EM_LOCAL_DIR/ and never pushed (space-separated ids from the list above)" "$EM_LOCAL_ONLY"
 write_config
 
 guard="$DIR/guard-patterns"
