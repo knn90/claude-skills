@@ -70,7 +70,9 @@ write_config() {
 
 echo "== em setup =="
 ask EM_NAME "Your name" "${EM_NAME:-$(id -un)}"
-ask EM_WORKSPACE "Workspace (folder holding your projects)" "${EM_WORKSPACE:-$PWD}"
+ws_default="$PWD"
+[ "$PWD" = "$HOME" ] && [ -d "$HOME/Workspace" ] && ws_default="$HOME/Workspace"
+ask EM_WORKSPACE "Workspace (folder holding your projects)" "${EM_WORKSPACE:-$ws_default}"
 EM_WORKSPACE="$(abspath "$EM_WORKSPACE")"
 
 echo

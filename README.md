@@ -9,13 +9,14 @@ Long-lived EM session: sweeps every repo in your workspace, plans the day, remem
 ### Install on a new machine
 
 ```sh
-gh repo clone knn90/claude-skills
-./claude-skills/install.sh
-claude plugin marketplace add mattpocock/skills
-claude plugin install mattpocock-skills@mattpocock
-bash ~/.claude/skills/em/setup.sh     # in a terminal
-cd <your workspace> && claude -n em   # then: /em
+gh auth login                                   # skip if already logged in
+gh repo clone knn90/claude-skills ~/Workspace/claude-skills
+~/Workspace/claude-skills/wizard.sh
 ```
+
+The wizard walks 7 stages: tools check, GitHub accounts, link the skill, Matt Pocock's plugin, configure em (`setup.sh`), `em` shell shortcut, and an optional end-to-end test. Re-run it any time; finished stages are no-ops.
+
+Manual route: `./install.sh`, `claude plugin marketplace add mattpocock/skills && claude plugin install mattpocock-skills@mattpocock`, `bash ~/.claude/skills/em/setup.sh`.
 
 `setup.sh` asks for your workspace, how projects are laid out (a folder of repos, or project folders inside a home repo), where the wiki lives (its own repo, or a folder in an existing repo), and per-project rules. Re-run it any time; `setup.sh --help` lists every setting. You can also run `/em setup` and answer in chat.
 
