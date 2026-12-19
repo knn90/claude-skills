@@ -280,6 +280,7 @@ stage "Configure em"
 say "Answers go to ${EM_CONFIG_DIR:-~/.config/em}; nothing machine-specific enters the repo."
 note "Workspace = the folder holding your projects: a folder of repos, or a home repo."
 note "For a home repo, give project folders as globs, e.g. apps/* libs/*."
+note "Wiki remote: your private wiki repo (e.g. knn90/em-wiki); setup clones it. Blank = local only."
 pause "Press Enter to start setup"
 if (cd "$HOME" && bash "$EM/setup.sh"); then
   . "${EM_CONFIG_DIR:-$HOME/.config/em}/config"

@@ -18,11 +18,15 @@ The wizard walks 7 stages: tools check, GitHub accounts, link the skill, Matt Po
 
 Manual route: `./install.sh`, `claude plugin marketplace add mattpocock/skills && claude plugin install mattpocock-skills@mattpocock`, `bash ~/.claude/skills/em/setup.sh`.
 
-`setup.sh` asks for your workspace, how projects are laid out (a folder of repos, or project folders inside a home repo), where the wiki lives (its own repo, or a folder in an existing repo), and per-project rules. Re-run it any time; `setup.sh --help` lists every setting. You can also run `/em setup` and answer in chat.
+`setup.sh` asks for your workspace, how projects are laid out (a folder of repos, or project folders inside a home repo), where the wiki lives, its git remote, and per-project rules. The wiki defaults to its own repo at `<workspace>/em-wiki`, outside every project; give a remote (`owner/em-wiki`) and setup clones it, or creates a fresh wiki if the remote is empty. Folder mode (wiki inside an existing repo) is opt-in only. Re-run it any time; `setup.sh --help` lists every setting. You can also run `/em setup` and answer in chat.
 
 ### Test
 
 `em/test/e2e.sh` runs real headless `/em sweep` and `/em plan` sessions in a throwaway workspace (home repo + standalone repo, one local-only and one ignored project) and checks the wiki they leave. Uses your Claude account; a few minutes.
+
+### Wiki (never in this repo)
+
+The wiki is em's memory: your notes, so it lives in its own private repo (e.g. `knn90/em-wiki`), not in this skill. `wiki-template/` is only its starter. Setup never writes to a project repo.
 
 ### Per-machine config (never in this repo)
 

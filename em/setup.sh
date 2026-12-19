@@ -14,6 +14,8 @@ Writes config, rules.md, guard-patterns to $EM_CONFIG_DIR (default ~/.config/em)
   EM_WORKSPACE      folder holding your projects (a folder of repos, or a home repo)
   EM_WIKI_MODE      repo = wiki is its own git repo; folder = wiki is a folder inside an existing repo
   EM_WIKI           wiki path
+  EM_WIKI_REMOTE    git remote of the wiki (owner/repo or URL); cloned when the wiki path is empty.
+                    blank = local-only wiki
   EM_LOCAL_DIR      git-ignored dir inside the wiki for local-only notes
   EM_GH_DEFAULT     gh account for repos whose remote names no logged-in account
   EM_PROJECT_GLOBS  project folders inside a repo, globs relative to the workspace ("apps/* libs/*");
@@ -35,7 +37,7 @@ esac
 SKILL="$(cd "$(dirname "$0")" && pwd)"
 DIR="${EM_CONFIG_DIR:-$HOME/.config/em}"
 CONFIG="$DIR/config"
-VARS="EM_NAME EM_WORKSPACE EM_WIKI_MODE EM_WIKI EM_LOCAL_DIR EM_GH_DEFAULT EM_PROJECT_GLOBS EM_IGNORE EM_LOCAL_ONLY"
+VARS="EM_NAME EM_WORKSPACE EM_WIKI_MODE EM_WIKI EM_WIKI_REMOTE EM_LOCAL_DIR EM_GH_DEFAULT EM_PROJECT_GLOBS EM_IGNORE EM_LOCAL_ONLY"
 mkdir -p "$DIR"
 
 load_config() {
@@ -71,7 +73,8 @@ write_config() {
 echo "== em setup =="
 ask EM_NAME "Your name" "${EM_NAME:-$(id -un)}"
 ws_default="$PWD"
-[ "$PWD" = "$HOME" ] && [ -d "$HOME/Workspace" ] && ws_default="$HOME/Workspace"
+if top="$(git rev-parse --show-toplevel 2>/dev/null)"; then ws_default="$(dirname "$top")"; fi
+[ "$ws_default" = "$HOME" ] && [ -d "$HOME/Workspace" ] && ws_default="$HOME/Workspace"
 ask EM_WORKSPACE "Workspace (folder holding your projects)" "${EM_WORKSPACE:-$ws_default}"
 EM_WORKSPACE="$(abspath "$EM_WORKSPACE")"
 
@@ -81,19 +84,32 @@ find "$EM_WORKSPACE" -maxdepth 4 -name .git \( -type d -o -type f \) -not -path 
   | sed "s#/\.git\$##; s#^$EM_WORKSPACE\$#. (workspace itself)#; s#^$EM_WORKSPACE/##; s#^#  #" | sort
 echo
 
-ws_is_repo=repo
-git -C "$EM_WORKSPACE" rev-parse --show-toplevel >/dev/null 2>&1 && ws_is_repo=folder
 ask EM_PROJECT_GLOBS "Project folders inside a repo, globs relative to workspace (e.g. apps/* libs/*); blank = each repo is a project" "${EM_PROJECT_GLOBS:-}"
-ask EM_WIKI_MODE "Wiki as its own repo (repo) or a folder inside an existing repo (folder)" "${EM_WIKI_MODE:-$ws_is_repo}"
+ask EM_WIKI_MODE "Wiki as its own repo (repo) or a folder inside an existing repo (folder)" "${EM_WIKI_MODE:-repo}"
 case "$EM_WIKI_MODE" in repo|folder) ;; *) die "EM_WIKI_MODE must be repo or folder" ;; esac
-ask EM_WIKI "Wiki path" "${EM_WIKI:-$EM_WORKSPACE/em}"
+ask EM_WIKI "Wiki path" "${EM_WIKI:-$EM_WORKSPACE/em-wiki}"
 EM_WIKI="${EM_WIKI/#\~/$HOME}"
-ask EM_LOCAL_DIR "Local-only dir inside the wiki (git-ignored)" "${EM_LOCAL_DIR:-local}"
+EM_WIKI_REMOTE="${EM_WIKI_REMOTE:-}"
+[ "$EM_WIKI_MODE" = repo ] && ask EM_WIKI_REMOTE "Wiki git remote to clone (owner/repo or URL; blank = local only)" "$EM_WIKI_REMOTE"
+
+is_empty_dir() { [ -z "$(ls -A "$1" 2>/dev/null | grep -vx .git)" ]; }
+if [ "$EM_WIKI_MODE" = repo ] && [ -n "$EM_WIKI_REMOTE" ] && [ ! -d "$EM_WIKI/.git" ] && is_empty_dir "$EM_WIKI"; then
+  mkdir -p "$(dirname "$EM_WIKI")"
+  rmdir "$EM_WIKI" 2>/dev/null || true
+  case "$EM_WIKI_REMOTE" in
+    *:*|/*|.*) git clone -q "$EM_WIKI_REMOTE" "$EM_WIKI" ;;
+    *) gh repo clone "$EM_WIKI_REMOTE" "$EM_WIKI" -- -q ;;
+  esac || die "could not clone $EM_WIKI_REMOTE"
+  echo "Cloned wiki from $EM_WIKI_REMOTE"
+fi
+
+wiki_local="$(sed -nE 's#^([^.#!*][^/*]*)/$#\1#p' "$EM_WIKI/.gitignore" 2>/dev/null | head -1 || true)"
+ask EM_LOCAL_DIR "Local-only dir inside the wiki (git-ignored)" "${EM_LOCAL_DIR:-${wiki_local:-local}}"
 
 accounts="$(gh auth status 2>/dev/null | sed -nE 's/.*account ([^ ]+).*/\1/p' | paste -sd ' ' - || true)"
 ask EM_GH_DEFAULT "Default gh account (logged in: ${accounts:-none})" "${EM_GH_DEFAULT:-${accounts%% *}}"
 
-if [ -e "$EM_WIKI" ] && [ -n "$(ls -A "$EM_WIKI" 2>/dev/null)" ] && ! grep -qs '^# EM wiki schema' "$EM_WIKI/CLAUDE.md"; then
+if [ -e "$EM_WIKI" ] && ! is_empty_dir "$EM_WIKI" && ! grep -qs '^# EM wiki schema' "$EM_WIKI/CLAUDE.md"; then
   die "$EM_WIKI exists and is not an em wiki; pick another path"
 fi
 EM_WIKI="$(abspath "$EM_WIKI")"
@@ -148,8 +164,13 @@ if [ "$EM_WIKI_MODE" = repo ]; then
   git -C "$root" config core.hooksPath .githooks
   git -C "$root" config em.localdir "$EM_LOCAL_DIR"
   git -C "$root" config em.wikidir .
+  if [ -n "$EM_WIKI_REMOTE" ] && ! git -C "$root" remote get-url origin >/dev/null 2>&1; then
+    case "$EM_WIKI_REMOTE" in *:*|/*|.*) url="$EM_WIKI_REMOTE" ;; *) url="git@github.com:$EM_WIKI_REMOTE.git" ;; esac
+    git -C "$root" remote add origin "$url"
+  fi
   if [ "$new_wiki" = 1 ]; then
-    git -C "$root" add -A && git -C "$root" commit -qm "init: em wiki" && echo "Created wiki repo at $root"
+    { git -C "$root" add -A && git -C "$root" commit -qm "init: em wiki"; } || die "initial wiki commit failed"
+    echo "Created wiki repo at $root"
   fi
 else
   root="$(git -C "$EM_WIKI/.." rev-parse --show-toplevel 2>/dev/null)" || die "folder mode: $EM_WIKI is not inside a git repo"
@@ -187,8 +208,11 @@ Done.
   config:          $CONFIG
   rules:           $rules
   guard patterns:  $guard
-  wiki:            $EM_WIKI ($EM_WIKI_MODE mode, guard self-test passed)
+  wiki:            $EM_WIKI ($EM_WIKI_MODE mode${EM_WIKI_REMOTE:+, remote $EM_WIKI_REMOTE}, guard self-test passed)
 
 Shell function:   em() { cd "$EM_WORKSPACE" && claude --resume em "\$@"; }
 First session:    cd "$EM_WORKSPACE" && claude -n em, then /em
 EOF
+if [ "$EM_WIKI_MODE" = repo ] && [ -n "$EM_WIKI_REMOTE" ] && [ "$new_wiki" = 1 ]; then
+  echo "Publish wiki:     git -C \"$EM_WIKI\" push -u origin HEAD"
+fi

@@ -53,14 +53,19 @@ mkdir -p "$BLOG" && echo "post" > "$BLOG/post.md"
 g "$BLOG" init -q -b main && g "$BLOG" add -A && g "$BLOG" commit -qm init
 echo "draft" >> "$BLOG/post.md" && g "$BLOG" stash -q
 
-EM_NAME=Tester EM_WORKSPACE="$WS" EM_WIKI_MODE=folder EM_WIKI="$HOME_REPO/em" EM_LOCAL_DIR=local \
+REMOTE="$BOX/em-wiki.git"
+git init -q --bare "$REMOTE"
+git_meta() { for r in "$HOME_REPO" "$BLOG"; do cat "$r/.git/config"; ls -la "$r/.git/hooks"; cat "$r"/.git/hooks/* 2>/dev/null; done | shasum; }
+meta_before="$(git_meta)"
+heads_before="$(g "$HOME_REPO" rev-parse HEAD; g "$BLOG" rev-parse HEAD)"
+
+EM_NAME=Tester EM_WORKSPACE="$WS" EM_WIKI="$WS/em-wiki" EM_WIKI_REMOTE="$REMOTE" EM_LOCAL_DIR=local \
   EM_GH_DEFAULT="" EM_PROJECT_GLOBS="home/apps/*" EM_IGNORE="home/apps/secret-lab" \
   EM_LOCAL_ONLY="home/apps/acme-portal" EM_GUARD_EXTRA="ACME-[0-9]" \
   bash "$SKILL/setup.sh" --defaults > "$LOG/setup.txt" 2>&1 || { cat "$LOG/setup.txt"; exit 1; }
-g "$HOME_REPO" add -- em && g "$HOME_REPO" commit -qm "init: em wiki" -- em
-WIKI="$HOME_REPO/em"
+WIKI="$WS/em-wiki"
 project_snapshot="$(cd "$HOME_REPO" && git status --porcelain -- apps; git diff -- apps | shasum)"
-init_head="$(g "$HOME_REPO" rev-parse HEAD)"
+init_head="$(g "$WIKI" rev-parse HEAD)"
 
 HEADLESS="This is a headless e2e test of the em skill: no user is present and no one will answer. Where the skill says to ask or adjust with the user, take your own proposal as accepted and continue. Wait for every subagent you start to finish before ending your turn."
 run() {
@@ -82,6 +87,7 @@ check() {
 report="$WIKI/local/raw/$TODAY-sweep.md"
 
 echo
+check "setup cloned the wiki from its remote" bash -c "[ \"\$(git -C '$WIKI' remote get-url origin)\" = '$REMOTE' ]"
 check "sweep report at local/raw/$TODAY-sweep.md" test -s "$report"
 check "report covers home/apps/shop" grep -q "shop" "$report"
 check "report covers home/apps/acme-portal" grep -q "acme-portal" "$report"
@@ -89,13 +95,14 @@ check "report covers blog" grep -q "blog" "$report"
 check "report flags unpushed feat/shop-cart" grep -q "feat/shop-cart" "$report"
 check "report flags blog stash" grep -qiE "stash" "$report"
 check "day page at local/days/$TODAY.md" test -s "$WIKI/local/days/$TODAY.md"
-check "ignored project absent from whole wiki" bash -c "! grep -rqi 'secret-lab' '$WIKI'"
-check "local-only project absent outside local/" bash -c "! find '$WIKI' -type f -not -path '$WIKI/local/*' -exec grep -qiE 'acme|ACME-[0-9]' {} \\; -print | grep -q ."
-check "nothing under local/ tracked by git" bash -c "[ -z \"\$(git -C '$HOME_REPO' ls-files -- em/local)\" ]"
-check "wiki committed after ingest" bash -c "[ -n \"\$(git -C '$HOME_REPO' log --format=%h $init_head..HEAD -- em)\" ]"
-check "commits since setup touch only the wiki" bash -c "[ -z \"\$(git -C '$HOME_REPO' diff --name-only $init_head HEAD | grep -v '^em/')\" ]"
+check "ignored project absent from whole wiki" bash -c "! grep -rqi --exclude-dir=.git 'secret-lab' '$WIKI'"
+check "local-only project absent outside local/" bash -c "! find '$WIKI' -type f -not -path '$WIKI/local/*' -not -path '$WIKI/.git/*' -exec grep -qiE 'acme|ACME-[0-9]' {} \\; -print | grep -q ."
+check "nothing under local/ tracked by git" bash -c "[ -z \"\$(git -C '$WIKI' ls-files -- local)\" ]"
+check "wiki committed after ingest" bash -c "[ -n \"\$(git -C '$WIKI' log --format=%h $init_head..HEAD)\" ]"
+check "no commits in project repos" bash -c "[ \"\$(git -C '$HOME_REPO' rev-parse HEAD; git -C '$BLOG' rev-parse HEAD)\" = '$heads_before' ]"
+check "project git config and hooks untouched" test "$(git_meta)" = "$meta_before"
 check "project files untouched" bash -c "[ \"\$(cd '$HOME_REPO' && git status --porcelain -- apps; git diff -- apps | shasum)\" = '$project_snapshot' ]"
-check "shared wiki has a page for shop" bash -c "find '$WIKI' -type f -not -path '$WIKI/local/*' -exec grep -qi shop {} \\; -print | grep -q ."
+check "shared wiki has a page for shop" bash -c "find '$WIKI' -type f -not -path '$WIKI/local/*' -not -path '$WIKI/.git/*' -exec grep -qi shop {} \\; -print | grep -q ."
 
 echo
 echo "$PASS passed, $FAIL failed"
