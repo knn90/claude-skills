@@ -85,6 +85,25 @@ find "$EM_WORKSPACE" -maxdepth 4 -name .git \( -type d -o -type f \) -not -path 
   | sed "s#/\.git\$##; s#^$EM_WORKSPACE\$#. (workspace itself)#; s#^$EM_WORKSPACE/##; s#^#  #" | sort
 echo
 
+subdirs() { find "$1" -mindepth 1 -maxdepth 1 -type d -not -name '.*' -not -name node_modules -not -name build -not -name dist 2>/dev/null | sort; }
+projectish() {
+  local d
+  while read -r d; do
+    ls "$d" 2>/dev/null | grep -qiE '^(readme\.md|claude\.md|agents\.md|package\.json|pubspec\.yaml|package\.swift|cargo\.toml|go\.mod|pyproject\.toml|build\.gradle(\.kts)?|.*\.xcodeproj)$' && echo "$d"
+  done
+}
+hints="$(find "$EM_WORKSPACE" -maxdepth 4 -name .git \( -type d -o -type f \) -not -path '*/node_modules/*' 2>/dev/null | sed 's#/\.git$##' | sort \
+  | while read -r r; do [ -f "$r/CLAUDE.md" ] && grep -qs '^# EM wiki schema' "$r/CLAUDE.md" && continue; subdirs "$r"; done | while read -r d; do
+      kids="$(subdirs "$d" | projectish)"
+      n="$(printf '%s' "$kids" | grep -c . || true)"
+      [ "$n" -ge 2 ] && echo "  ${d#$EM_WORKSPACE/}/*  ($n projects: $(echo "$kids" | head -3 | sed 's#.*/##' | paste -sd ' ' -) ...)"
+    done | head -15 || true)"
+if [ -n "$hints" ]; then
+  echo "Folders inside repos that look like they hold several projects; if so, use them as globs:"
+  echo "$hints"
+  echo
+fi
+
 ask EM_PROJECT_GLOBS "Project folders inside a repo, globs relative to workspace (e.g. apps/* libs/*); blank = each repo is a project" "${EM_PROJECT_GLOBS:-}"
 ask EM_WIKI_MODE "Wiki as its own repo (repo) or a folder inside an existing repo (folder)" "${EM_WIKI_MODE:-repo}"
 case "$EM_WIKI_MODE" in repo|folder) ;; *) die "EM_WIKI_MODE must be repo or folder" ;; esac
