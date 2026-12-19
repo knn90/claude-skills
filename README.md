@@ -14,7 +14,7 @@ gh repo clone knn90/claude-skills ~/Workspace/claude-skills
 ~/Workspace/claude-skills/wizard.sh
 ```
 
-The wizard walks 7 stages: tools check, GitHub accounts, link the skill, Matt Pocock's plugin, configure em (`setup.sh`), `em` shell shortcut, and an optional end-to-end test. Re-run it any time; finished stages are no-ops.
+The wizard walks 7 stages: tools check, GitHub accounts, link the skill, Matt Pocock's plugin, configure em (`setup.sh`), `em` shell shortcut, and an optional end-to-end test. Safe to re-run: setup offers your current answers as defaults.
 
 Manual route: `./install.sh`, `claude plugin marketplace add mattpocock/skills && claude plugin install mattpocock-skills@mattpocock`, `bash ~/.claude/skills/em/setup.sh`.
 
