@@ -234,6 +234,11 @@ say "em needs git, gh (GitHub CLI) and claude (Claude Code)."
 need git "xcode-select --install (macOS) or your package manager"
 need gh "brew install gh, or https://cli.github.com"
 need claude "https://claude.com/claude-code"
+until claude auth status 2>/dev/null | grep -q '"loggedIn": true'; do
+  warn "Claude Code isn't logged in."
+  if confirm "Log in now?"; then claude auth login || true; else SKIPPED+=("claude login: claude auth login"); break; fi
+done
+claude auth status 2>/dev/null | grep -q '"loggedIn": true' && printf '  %s✓%s claude logged in\n' "$GREEN" "$RESET"
 pause
 
 stage "GitHub accounts"
@@ -260,19 +265,24 @@ if bash "$EM/matt.sh" retro >/dev/null 2>&1; then
   printf '  %s✓%s already installed\n' "$GREEN" "$RESET"
 elif confirm "Install mattpocock-skills from github.com/mattpocock/skills?"; then
   claude plugin marketplace add mattpocock/skills || true
-  claude plugin install mattpocock-skills@mattpocock || SKIPPED+=("plugin: claude plugin install mattpocock-skills@mattpocock")
+  claude plugin install mattpocock-skills@mattpocock || true
+  if bash "$EM/matt.sh" retro >/dev/null 2>&1; then
+    printf '  %s✓%s installed\n' "$GREEN" "$RESET"
+  else
+    SKIPPED+=("plugin: claude plugin install mattpocock-skills@mattpocock")
+  fi
 else
   SKIPPED+=("plugin: claude plugin marketplace add mattpocock/skills && claude plugin install mattpocock-skills@mattpocock")
 fi
 pause
 
 stage "Configure em"
-say "Answers go to ~/.config/em; nothing machine-specific enters the repo."
+say "Answers go to ${EM_CONFIG_DIR:-~/.config/em}; nothing machine-specific enters the repo."
 note "Workspace = the folder holding your projects: a folder of repos, or a home repo."
 note "For a home repo, give project folders as globs, e.g. apps/* libs/*."
 pause "Press Enter to start setup"
 if (cd "$HOME" && bash "$EM/setup.sh"); then
-  . "$HOME/.config/em/config"
+  . "${EM_CONFIG_DIR:-$HOME/.config/em}/config"
 else
   SKIPPED+=("configure: bash $EM/setup.sh")
 fi
