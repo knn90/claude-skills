@@ -55,7 +55,7 @@ echo "draft" >> "$BLOG/post.md" && g "$BLOG" stash -q
 
 REMOTE="$BOX/em-wiki.git"
 git init -q --bare "$REMOTE"
-git_meta() { for r in "$HOME_REPO" "$BLOG"; do cat "$r/.git/config"; ls -la "$r/.git/hooks"; cat "$r"/.git/hooks/* 2>/dev/null; done | shasum; }
+git_meta() { for r in "$HOME_REPO" "$BLOG"; do cat "$r/.git/config"; ls -A "$r/.git/hooks"; cat "$r"/.git/hooks/* 2>/dev/null; done | shasum; }
 meta_before="$(git_meta)"
 heads_before="$(g "$HOME_REPO" rev-parse HEAD; g "$BLOG" rev-parse HEAD)"
 
