@@ -31,7 +31,8 @@ If git has no user.name/email, asks for them and sets them in the wiki repo only
                     repo is added to that repo's .git/info/exclude.
                     Changed on re-run: the old wiki stays where it is (sweeps skip it); in repo mode the
                     new path gets a clone of EM_WIKI_REMOTE, or without one a git clone of the old wiki.
-                    Its git-ignored local folder is not copied. A repo ↔ folder switch on an existing
+                    The old wiki's git-ignored local folder is copied into the new one (old left as is;
+                    files already in the target are kept, not overwritten). A repo ↔ folder switch on an existing
                     wiki is refused with the manual steps.
   EM_WIKI_REMOTE    optional, repo mode only. GitHub repo to back up the wiki (owner/repo or URL).
                     Cloned if the wiki folder is empty. - = keep the wiki only on this machine.
@@ -147,7 +148,7 @@ repo_root_of() {
 
 manual_guards() { [ -f "$GUARD" ] && awk 'm { m = 0; next } /^# auto:/ { m = 1; next } /^[[:space:]]*(#|$)/ { next } { print }' "$GUARD"; }
 auto_guard_ids() { sed -n 's/^# auto://p' "$GUARD" 2>/dev/null; }
-has_manual_guard() { manual_guards | grep -qxF -- "$1"; }
+has_manual_guard() { grep -qxF -- "$1" <(manual_guards || true); }
 legacy_guard_extra() {
   local p
   [ -f "$GUARD" ] || return 0
@@ -277,7 +278,7 @@ check_wiki() {
   [ "$root" != "$val" ] || complain "pick a folder inside the repo, not its root"
 }
 needs_clone() { [ ! -e "$EM_WIKI" ] || is_empty_dir "$EM_WIKI"; }
-is_slug() { printf '%s' "$1" | grep -qE '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'; }
+is_slug() { grep -qE '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' <<< "$1"; }
 norm_remote() {
   local v="$1"
   case "$v" in
@@ -337,8 +338,8 @@ guard_problem() {
   grep -qE -- "$1" /dev/null 2>/dev/null || rc=$?
   if [ "$rc" = 2 ]; then echo "not a valid regex"
   elif [ "${#1}" -lt 4 ]; then echo "shorter than 4 characters"
-  elif printf '\n' | grep -qE -- "$1"; then echo "matches empty text"
-  elif cat "$SKILL/wiki-template/CLAUDE.md" "$SKILL/wiki-template/index.md" "$SKILL/wiki-template/.gitignore" | grep -qiE -- "$1"; then echo "matches the wiki template, so every wiki commit would be rejected"
+  elif grep -qE -- "$1" <<< ""; then echo "matches empty text"
+  elif grep -qiE -- "$1" "$SKILL/wiki-template/CLAUDE.md" "$SKILL/wiki-template/index.md" "$SKILL/wiki-template/.gitignore"; then echo "matches the wiki template, so every wiki commit would be rejected"
   fi
 }
 check_guard() {
@@ -571,6 +572,19 @@ hook="$hooks/pre-commit"
 rules="$DIR/rules.md"
 detach="git -C \"$root\" remote remove origin"
 
+local_from=""
+local_conflicts=0
+if [ -n "$saved_EM_WIKI" ] && [ "$saved_EM_WIKI" != "$EM_WIKI" ] && is_wiki "$saved_EM_WIKI"; then
+  old_local="$(sed -nE 's#^- `([A-Za-z0-9._-]+)/`: git-ignored.*#\1#p' "$saved_EM_WIKI/CLAUDE.md" 2>/dev/null | head -1 || true)"
+  [ -n "$old_local" ] || old_local="${saved_EM_LOCAL_DIR:-local}"
+  if [ -d "$saved_EM_WIKI/$old_local" ] && [ -n "$(ls -A "$saved_EM_WIKI/$old_local")" ]; then
+    local_from="$saved_EM_WIKI/$old_local"
+    target_now="$src/${local_move:-$EM_LOCAL_DIR}"
+    local_conflicts="$(cd "$local_from" && find . \( -type f -o -type l \) | while IFS= read -r f; do [ ! -e "$target_now/$f" ] || echo x; done | wc -l | tr -d ' ')"
+    [ "$local_conflicts" = 0 ] || warn "$local_conflicts files of $local_from/ already exist in $EM_WIKI/$EM_LOCAL_DIR/; those are kept and not copied"
+  fi
+fi
+
 rules_add=""
 for p in $EM_LOCAL_ONLY; do grep -qsxF -- "### $p" "$rules" || rules_add="$rules_add $p"; done
 
@@ -591,12 +605,11 @@ echo
 echo "Will:"
 if [ -n "$copy_from" ]; then
   echo "  - copy the wiki $copy_from → $EM_WIKI with its history (git clone); $copy_from stays as it is"
-  old_local="${wiki_local:-$EM_LOCAL_DIR}"
-  [ -d "$copy_from/$old_local" ] && echo "    its git-ignored $old_local/ is not copied; to bring it: cp -R \"$copy_from/$old_local/.\" \"$EM_WIKI/$EM_LOCAL_DIR/\""
 elif [ -d "$TMP/wiki" ]; then
   echo "  - clone $EM_WIKI_REMOTE into $EM_WIKI"
 fi
 [ -z "$copy_from" ] && [ -n "$saved_EM_WIKI" ] && [ "$saved_EM_WIKI" != "$EM_WIKI" ] && [ -d "$saved_EM_WIKI" ] && echo "  - leave the old wiki at $saved_EM_WIKI in place (sweeps skip it)"
+[ -n "$local_from" ] && echo "  - copy $local_from/ → $EM_WIKI/$EM_LOCAL_DIR/ (git-ignored notes; existing files kept, old left as is)"
 [ -n "$local_move" ] && echo "  - move $EM_WIKI/$local_move/ → $EM_WIKI/$EM_LOCAL_DIR/; update .gitignore, CLAUDE.md, index.md, em.localdir$([ "$EM_WIKI_MODE" = folder ] && echo " (left uncommitted in $root)")"
 if [ "$new_wiki" = 1 ]; then echo "  - create the wiki at $EM_WIKI"; else echo "  - reuse the wiki at $EM_WIKI"; fi
 if [ "$EM_WIKI_MODE" = repo ]; then
@@ -666,6 +679,16 @@ if [ -n "$local_move" ]; then
   for f in CLAUDE.md index.md; do [ ! -f "$EM_WIKI/$f" ] || sedi "s#\([\`[]\)$old_re/#\1$EM_LOCAL_DIR/#g" "$EM_WIKI/$f"; done
   echo "Moved local dir $local_move/ → $EM_LOCAL_DIR/"
 fi
+if [ -n "$local_from" ]; then
+  copied=0
+  while IFS= read -r f; do
+    [ ! -e "$EM_WIKI/$EM_LOCAL_DIR/$f" ] && [ ! -L "$EM_WIKI/$EM_LOCAL_DIR/$f" ] || continue
+    mkdir -p "$(dirname "$EM_WIKI/$EM_LOCAL_DIR/$f")"
+    cp -pP "$local_from/$f" "$EM_WIKI/$EM_LOCAL_DIR/$f"
+    copied=$((copied + 1))
+  done < <(cd "$local_from" && find . \( -type f -o -type l \) | sed 's#^\./##')
+  echo "Copied $copied local files from $local_from/"
+fi
 mkdir -p "$EM_WIKI/$EM_LOCAL_DIR/raw" "$EM_WIKI/$EM_LOCAL_DIR/days"
 [ -f "$EM_WIKI/$EM_LOCAL_DIR/index.md" ] || echo "# Local index" > "$EM_WIKI/$EM_LOCAL_DIR/index.md"
 
@@ -734,7 +757,7 @@ echo "em-guard-selftest" > "$probe"
 git -C "$root" add -f -- "$probe"
 if hook_out="$(cd "$root" && EM_GUARD_PATTERNS="$test_patterns" "$git_hook" 2>&1)"; then hook_rc=0; else hook_rc=$?; fi
 drop_probe
-if [ "$hook_rc" = 0 ] || ! printf '%s' "$hook_out" | grep -q 'em guard'; then
+if [ "$hook_rc" = 0 ] || ! grep -q 'em guard' <<< "$hook_out"; then
   printf '%s\n' "$hook_out" >&2
   die "guard self-test failed: $git_hook did not reject a staged guarded word"
 fi

@@ -360,7 +360,9 @@ case_q4() {
   EM_WIKI="$B" D
   check "new path without remote copies old wiki with history (q4b)" test "$(g "$B" log -1 --format=%s 2>/dev/null)" = "ingest: page"
   check "review says copy and old stays" out_has "copy the wiki $A → $B with its history"
-  check "review says local notes not copied, with command" out_has "is not copied; to bring it: cp -R"
+  check "review says local notes are copied" out_has "copy $A/local/ → $B/local/"
+  check "local notes copied into new wiki" test "$(cat "$B/local/raw/n.md" 2>/dev/null)" = note
+  check "copied notes stay git-ignored" clean_tree "$B"
   check "copy has no origin pointing at old wiki" bash -c "! git -C '$B' remote get-url origin"
   check "old wiki untouched" test "$(g "$A" rev-parse HEAD)" = "$head"
   check "old wiki local notes still there" test -f "$A/local/raw/n.md"
@@ -376,6 +378,25 @@ case_q4() {
   check "new path with remote clones the remote" test "$(g "$WS/wiki-c" remote get-url origin)" = https://github.com/me/wiki.git
   check "remote clone lacks old wiki's unpushed commit" test ! -e "$WS/wiki-c/unpushed.md"
   check "review says old wiki left in place" out_has "leave the old wiki at $WS/em-wiki in place"
+  unbase
+  new_case q4-local; base
+  D
+  A="$WS/em-wiki"
+  echo old > "$A/local/raw/n.md"; echo keep > "$A/local/raw/same.md"
+  mkdir -p "$A/local/days" && echo day > "$A/local/days/d.md"
+  EM_WIKI="$WS/wiki-d" EM_LOCAL_DIR=work D
+  check "path change + rename: notes copied into renamed local dir" test "$(cat "$WS/wiki-d/work/raw/n.md" 2>/dev/null)" = old
+  check "path change + rename: review names target" out_has "copy $A/local/ → $WS/wiki-d/work/"
+  check "path change + rename: new wiki ignores work/" clean_tree "$WS/wiki-d"
+  check "old local dir untouched" bash -c "[ -f '$A/local/raw/n.md' ] && [ -f '$A/local/days/d.md' ] && [ ! -e '$A/work' ]"
+  local E="$WS/wiki-e"
+  EM_WIKI="$E" EM_LOCAL_DIR=local D
+  echo mine > "$E/local/raw/same.md"
+  EM_WIKI="$WS/wiki-d" EM_LOCAL_DIR=work D
+  EM_WIKI="$E" EM_LOCAL_DIR=local D
+  check "conflicting target files warned in review" out_has "files of $WS/wiki-d/work/ already exist in $E/local/; those are kept"
+  check "existing target file not overwritten" test "$(cat "$E/local/raw/same.md")" = mine
+  check "non-conflicting files still copied" test -f "$E/local/days/d.md"
   unbase
 }
 
