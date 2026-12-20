@@ -1,30 +1,44 @@
 #!/usr/bin/env bash
 set -euo pipefail
+set -f
 
 usage() {
   cat <<'EOF'
 usage: setup.sh [--defaults]
 
-Configures the em skill on this machine. Re-run any time; current values are the defaults.
---defaults  answer every prompt with its default (pre-set any value through the env vars below)
-At a prompt, a blank answer keeps the saved value and - clears it.
+Configures the em skill on this machine. Re-run any time; each prompt offers the current value.
+Asks everything first, shows a review, and writes nothing until you answer y to "Apply?".
+--defaults  take the current value at every prompt and apply without asking
+            (pre-set any value through the env vars below)
+Answers: blank keeps the current value. - clears it, on optional steps only (also as an env value: EM_IGNORE=-).
 
 Writes config, rules.md, guard-patterns to $EM_CONFIG_DIR (default ~/.config/em), and creates the wiki.
 
-  EM_NAME           your name
-  EM_WORKSPACE      top folder containing all your repos, including the wiki (a folder of repos, or a home repo)
-  EM_WIKI_MODE      repo = wiki is its own git repo; folder = wiki is a folder inside an existing repo
-  EM_WIKI           wiki path
-  EM_WIKI_REMOTE    git remote of the wiki (owner/repo or URL); cloned when the wiki path is empty.
-                    blank = local-only wiki; an existing origin is offered for removal
-  EM_LOCAL_DIR      git-ignored dir inside the wiki for local-only notes
-  EM_GH_DEFAULT     gh account for repos whose remote names no logged-in account
-  EM_PROJECT_GLOBS  project folders inside a repo, globs relative to the workspace ("apps/* libs/*");
-                    empty = each git repo is one project
-  EM_IGNORE         projects EM never sweeps or writes about (space-separated ids from `sweep.sh --list`;
-                    an entry ending in / covers every project under that folder, e.g. Learn/)
-  EM_LOCAL_ONLY     projects whose notes stay in the local dir
-  EM_GUARD_EXTRA    extra regex the guard rejects in wiki commits (ticket prefixes, org names)
+== You ==
+  EM_NAME           Your name (EM uses it in plans and notes)
+  EM_WORKSPACE      Workspace folder: the one that holds all your git repos
+
+== Wiki ==  EM keeps its memory in a markdown wiki
+  EM_WIKI_MODE      Where should it live? repo = its own git repo, folder = a folder inside a repo you already have
+  EM_WIKI           Wiki folder path (repo) / Wiki folder, inside an existing repo (folder)
+  EM_WIKI_REMOTE    optional, repo mode only. GitHub repo to back up the wiki (owner/repo or URL).
+                    Cloned if the wiki folder is empty. - = keep the wiki only on this machine.
+                    If the wiki still has an origin remote, the wizard asks to remove it;
+                    --defaults keeps it and prints the command that removes it.
+  EM_LOCAL_DIR      Name of a wiki subfolder that never leaves this machine (git-ignored), for work notes and daily plans
+
+== Projects ==  EM sweeps every git repo in the workspace; each repo is one project unless you say otherwise
+  EM_GH_DEFAULT     gh account to use when a repo's owner isn't one of your logged-in accounts
+                    (optional only when gh has no logged-in accounts)
+  EM_PROJECT_GLOBS  optional. Does any repo hold several projects? Give their folders as globs (e.g. home/apps/*).
+                    Leave empty if each repo is one project
+  EM_IGNORE         optional. Projects EM should never touch (ids from `sweep.sh --list`; Learn/ covers everything under Learn)
+
+== Privacy ==  What must never leave this machine
+  EM_LOCAL_ONLY     optional. Private projects (e.g. employer work): EM tracks them, but their notes stay in
+                    <EM_LOCAL_DIR>/ and are never pushed
+  EM_GUARD_EXTRA    optional. Words that must never be pushed in the wiki, e.g. ticket prefixes or company names
+                    (regex, space-separated). Private project names are added automatically
 EOF
 }
 
@@ -39,22 +53,97 @@ esac
 SKILL="$(cd "$(dirname "$0")" && pwd)"
 DIR="${EM_CONFIG_DIR:-$HOME/.config/em}"
 CONFIG="$DIR/config"
-VARS="EM_NAME EM_WORKSPACE EM_WIKI_MODE EM_WIKI EM_WIKI_REMOTE EM_LOCAL_DIR EM_GH_DEFAULT EM_PROJECT_GLOBS EM_IGNORE EM_LOCAL_ONLY"
-mkdir -p "$DIR"
+GUARD="$DIR/guard-patterns"
+VARS="EM_NAME EM_WORKSPACE EM_WIKI_MODE EM_WIKI EM_WIKI_REMOTE EM_LOCAL_DIR EM_GH_DEFAULT EM_PROJECT_GLOBS EM_IGNORE EM_LOCAL_ONLY EM_GUARD_EXTRA"
 
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/em-setup.XXXXXX")"
+applying=0
+on_signal() {
+  echo >&2
+  if [ "$applying" = 1 ]; then echo "setup: interrupted while applying; re-run to finish" >&2
+  else echo "setup: cancelled, nothing written" >&2; fi
+  exit 130
+}
+trap 'rm -rf "$TMP"' EXIT
+trap on_signal INT TERM
+
+die() { echo "setup: $*" >&2; exit 1; }
+complain() { echo "  $*" >&2; return 1; }
+is_wiki() { grep -qs '^# EM wiki schema' "$1/CLAUDE.md"; }
+is_empty_dir() { [ -z "$(ls -A "$1" 2>/dev/null | grep -vx .git)" ]; }
+git_dirs() { find "$1" -maxdepth 4 -name .git \( -type d -o -type f \) -not -path '*/node_modules/*' 2>/dev/null; }
+guard_word() { basename "$1" | sed 's/[.[\*^$()+?{|]/\\&/g'; }
+has_guard() { grep -qsxF -- "$1" "$GUARD"; }
+in_words() { local x="$1" w; shift; for w in "$@"; do [ "$w" = "$x" ] && return 0; done; return 1; }
+shq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+sedi() { sed -i.bak "$1" "$2" && rm "$2.bak"; }
+
+abspath() {
+  local p="${1/#\~/$HOME}" tail="" top
+  case "$p" in /*) ;; *) p="$PWD/$p" ;; esac
+  while [ "$p" != / ] && [ "${p%/}" != "$p" ]; do p="${p%/}"; done
+  while [ ! -d "$p" ]; do tail="/${p##*/}$tail"; p="${p%/*}"; [ -n "$p" ] || p=/; done
+  top="$(cd "$p" && pwd -P)"
+  [ "$top" = / ] && top=""
+  printf '%s%s\n' "$top" "$tail"
+}
+repo_root_of() {
+  local p="$1"
+  while [ ! -d "$p" ]; do p="$(dirname "$p")"; done
+  git -C "$p" rev-parse --show-toplevel 2>/dev/null
+}
+
+legacy_guard_extra() {
+  local p
+  [ -f "$GUARD" ] || return 0
+  grep -vE '^[[:space:]]*(#|$)' "$GUARD" \
+    | grep -vxF -f <(for p in ${EM_LOCAL_ONLY:-}; do guard_word "$p"; done) | paste -sd ' ' - || true
+}
+saved_guard=""
 load_config() {
   local v
-  for v in $VARS; do eval "pre_$v=\${$v-__unset__}"; done
-  . "$CONFIG"
-  for v in $VARS; do eval "[ \"\$pre_$v\" = __unset__ ] || $v=\"\$pre_$v\""; done
+  for v in $VARS; do eval "pre_$v=\${$v-__unset__}"; unset "$v"; done
+  [ -f "$CONFIG" ] && . "$CONFIG"
+  [ -n "${EM_GUARD_EXTRA+x}" ] || EM_GUARD_EXTRA="$(legacy_guard_extra)"
+  saved_guard="$EM_GUARD_EXTRA"
+  for v in $VARS; do
+    eval "[ \"\$pre_$v\" = __unset__ ] || $v=\"\$pre_$v\""
+    eval "$v=\${$v-}"
+  done
 }
-[ -f "$CONFIG" ] && load_config
+load_config
 
+write_config() {
+  {
+    echo "# em config: written by setup.sh; edit freely or re-run it"
+    for v in $VARS; do printf '%s=%s\n' "$v" "$(shq "${!v}")"; done
+  } > "$1"
+}
+
+hint() {
+  [ -n "$3" ] || return 0
+  printf ' [%s]' "$3"
+  if [ "$1" = opt ]; then case "$2" in *"- = "*) ;; *) printf ' (- = none)' ;; esac; fi
+}
+accept() {
+  case "$val" in
+    -) [ "$1" = opt ] && { val=""; return 0; }; complain "required; - only clears optional steps" ;;
+    "") [ "$1" = opt ] || complain "required" ;;
+  esac
+}
 ask() {
-  local var="$1" prompt="$2" def="${3:-}" ans=""
-  if [ "$DEFAULTS" = 0 ]; then read -r -p "$prompt${def:+ [$def] (- to clear)}: " ans; fi
-  [ "$ans" = - ] && { printf -v "$var" '%s' ""; return; }
-  printf -v "$var" '%s' "${ans:-$def}"
+  local var="$1" kind="$2" prompt="$3" def="${4:-}" check="${5:-}" ans
+  [ "$def" = - ] && def=""
+  while :; do
+    ans=""
+    [ "$DEFAULTS" = 1 ] || read -r -p "$prompt$(hint "$kind" "$prompt" "$def"): " ans
+    val="${ans:-$def}"
+    if accept "$kind" && { [ -z "$check" ] || $check; }; then
+      printf -v "$var" '%s' "$val"
+      return
+    fi
+    [ "$DEFAULTS" = 1 ] && die "bad $var: ${val:-empty}"
+  done
 }
 confirm() {
   local ans=""
@@ -62,42 +151,57 @@ confirm() {
   read -r -p "$1 [y/N]: " ans
   [[ "$ans" =~ ^[Yy] ]]
 }
-die() { echo "setup: $*" >&2; exit 1; }
-abspath() { local p="${1/#\~/$HOME}"; mkdir -p "$p" && (cd "$p" && pwd -P); }
-sedi() { sed -i.bak "$1" "$2" && rm "$2.bak"; }
-
-write_config() {
-  {
-    echo "# em config: written by setup.sh; edit freely or re-run it"
-    for v in $VARS; do printf '%s="%s"\n' "$v" "${!v}"; done
-  } > "$CONFIG"
+section() {
+  echo
+  echo "== $1 =="
+  if [ -n "${2:-}" ]; then echo "$2"; fi
 }
 
-echo "== em setup =="
-ask EM_NAME "Your name" "${EM_NAME:-$(id -un)}"
-ws_default="$PWD"
-if top="$(git rev-parse --show-toplevel 2>/dev/null)"; then ws_default="$(dirname "$top")"; fi
-[ "$ws_default" = "$HOME" ] && [ -d "$HOME/Workspace" ] && ws_default="$HOME/Workspace"
-while :; do
-  ask EM_WORKSPACE "Workspace: the top folder containing all your repos, including the wiki (not a project folder)" "${EM_WORKSPACE:-$ws_default}"
-  EM_WORKSPACE="${EM_WORKSPACE/#\~/$HOME}"
-  if [ ! -d "$EM_WORKSPACE" ]; then
-    echo "  $EM_WORKSPACE does not exist" >&2
-  elif [ -z "$(find "$EM_WORKSPACE" -maxdepth 4 -name .git \( -type d -o -type f \) -not -path '*/node_modules/*' 2>/dev/null | head -1)" ]; then
-    echo "  no git repos within 4 levels of $EM_WORKSPACE; pick the folder that contains your repos" >&2
-  else
-    break
+check_workspace() {
+  val="${val/#\~/$HOME}"
+  [ -d "$val" ] || { complain "$val does not exist"; return; }
+  [ -n "$(git_dirs "$val" | head -1)" ] || { complain "no git repos within 4 levels of $val; pick the folder that contains your repos"; return; }
+  val="$(cd "$val" && pwd -P)"
+}
+check_mode() {
+  val="$(printf '%s' "$val" | tr '[:upper:]' '[:lower:]')"
+  case "$val" in repo|folder) ;; *) complain "answer repo or folder" ;; esac
+}
+check_wiki() {
+  local root
+  val="$(abspath "$val")"
+  if [ -e "$val" ] && [ ! -d "$val" ]; then complain "$val is a file"; return; fi
+  if ! is_empty_dir "$val" && ! is_wiki "$val"; then complain "$val exists and is not an em wiki; pick another path"; return; fi
+  [ "$EM_WIKI_MODE" = folder ] || return 0
+  root="$(repo_root_of "$val")" || { complain "$val is not inside a git repo"; return; }
+  [ "$root" != "$val" ] || complain "pick a folder inside the repo, not its root"
+}
+needs_clone() { [ ! -e "$EM_WIKI" ] || [ -z "$(ls -A "$EM_WIKI")" ]; }
+check_remote() {
+  rm -rf "$TMP/wiki"
+  case "$val" in *[[:space:]]*) complain "a remote has no spaces"; return ;; esac
+  [ -n "$val" ] && needs_clone || return 0
+  echo "  cloning $val ..."
+  case "$val" in
+    *:*|/*|.*) git clone -q "$val" "$TMP/wiki" ;;
+    *) gh repo clone "$val" "$TMP/wiki" -- -q ;;
+  esac || { rm -rf "$TMP/wiki"; complain "could not clone $val"; return; }
+  if ! is_empty_dir "$TMP/wiki" && ! is_wiki "$TMP/wiki"; then
+    rm -rf "$TMP/wiki"
+    complain "$val is not an em wiki"
   fi
-  [ "$DEFAULTS" = 1 ] && die "bad EM_WORKSPACE: $EM_WORKSPACE"
-  EM_WORKSPACE=""
-done
-EM_WORKSPACE="$(cd "$EM_WORKSPACE" && pwd -P)"
-
-echo
-echo "Git repos in $EM_WORKSPACE:"
-find "$EM_WORKSPACE" -maxdepth 4 -name .git \( -type d -o -type f \) -not -path '*/node_modules/*' 2>/dev/null \
-  | sed "s#/\.git\$##; s#^$EM_WORKSPACE\$#. (workspace itself)#; s#^$EM_WORKSPACE/##; s#^#  #" | sort
-echo
+}
+check_localdir() {
+  case "$val" in */*|.*|*[[:space:]]*) complain "must be a plain folder name like 'local' or 'work'" ;; esac
+}
+check_guard() {
+  local w
+  for w in $val; do
+    grep -qE -- "$w" /dev/null 2>/dev/null
+    [ $? = 2 ] && { complain "not a valid regex: $w"; return; }
+  done
+  return 0
+}
 
 subdirs() { find "$1" -mindepth 1 -maxdepth 1 -type d -not -name '.*' -not -name node_modules -not -name build -not -name dist 2>/dev/null | sort; }
 projectish() {
@@ -106,73 +210,157 @@ projectish() {
     ls "$d" 2>/dev/null | grep -qiE '^(readme\.md|claude\.md|agents\.md|package\.json|pubspec\.yaml|package\.swift|cargo\.toml|go\.mod|pyproject\.toml|build\.gradle(\.kts)?|.*\.xcodeproj)$' && echo "$d"
   done
 }
-hints="$(find "$EM_WORKSPACE" -maxdepth 4 -name .git \( -type d -o -type f \) -not -path '*/node_modules/*' 2>/dev/null | sed 's#/\.git$##' | sort \
-  | while read -r r; do [ -f "$r/CLAUDE.md" ] && grep -qs '^# EM wiki schema' "$r/CLAUDE.md" && continue; subdirs "$r"; done | while read -r d; do
-      kids="$(subdirs "$d" | projectish)"
-      n="$(printf '%s' "$kids" | grep -c . || true)"
-      [ "$n" -ge 2 ] && echo "  ${d#$EM_WORKSPACE/}/*  ($n projects: $(echo "$kids" | head -3 | sed 's#.*/##' | paste -sd ' ' -) ...)"
-    done | head -15 || true)"
-if [ -n "$hints" ]; then
-  echo "Folders inside repos that look like they hold several projects; if so, use them as globs:"
-  echo "$hints"
-  echo
+glob_hints() {
+  git_dirs "$EM_WORKSPACE" | sed 's#/\.git$##' | sort \
+    | while read -r r; do is_wiki "$r" && continue; subdirs "$r"; done | while read -r d; do
+        kids="$(subdirs "$d" | projectish)"
+        n="$(printf '%s' "$kids" | grep -c . || true)"
+        [ "$n" -ge 2 ] && echo "  ${d#$EM_WORKSPACE/}/*  ($n projects: $(echo "$kids" | head -3 | sed 's#.*/##' | paste -sd ' ' -) ...)"
+      done | head -15 || true
+}
+list_projects() {
+  EM_IGNORE="" write_config "$TMP/config"
+  EM_CONFIG="$TMP/config" bash "$SKILL/sweep.sh" --list 2>&1 | sed 's/^/  /' || true
+}
+guard_suggestions() {
+  local p
+  for p in $EM_LOCAL_ONLY; do
+    git -C "$EM_WORKSPACE/${p%/}" for-each-ref --format='%(refname:short)' refs/heads refs/remotes 2>/dev/null || true
+  done | grep -oE '[A-Z][A-Z0-9]+-[0-9]+' | sed -E 's/-[0-9]+$/-[0-9]/' | sort -u \
+    | while read -r w; do in_words "$w" $EM_GUARD_EXTRA || echo "$w"; done | paste -sd ' ' - || true
+}
+
+section "You" "Who EM works for and where your code lives."
+ask EM_NAME req "Your name (EM uses it in plans and notes)" "${EM_NAME:-$(id -un)}"
+ws_default="$PWD"
+if top="$(git rev-parse --show-toplevel 2>/dev/null)"; then ws_default="$(dirname "$top")"; fi
+[ "$ws_default" = "$HOME" ] && [ -d "$HOME/Workspace" ] && ws_default="$HOME/Workspace"
+ask EM_WORKSPACE req "Workspace folder: the one that holds all your git repos" "${EM_WORKSPACE:-$ws_default}" check_workspace
+
+section "Wiki" "EM keeps its memory in a markdown wiki."
+ask EM_WIKI_MODE req "Where should it live? repo = its own git repo, folder = a folder inside a repo you already have" "${EM_WIKI_MODE:-repo}" check_mode
+if [ "$EM_WIKI_MODE" = repo ]; then wiki_prompt="Wiki folder path"; else wiki_prompt="Wiki folder, inside an existing repo"; fi
+ask EM_WIKI req "$wiki_prompt" "${EM_WIKI:-$EM_WORKSPACE/em-wiki}" check_wiki
+
+src="$EM_WIKI"
+origin=""
+remove_origin=0
+if [ "$EM_WIKI_MODE" = repo ]; then
+  ask EM_WIKI_REMOTE opt "GitHub repo to back up the wiki (owner/repo or URL). Cloned if the wiki folder is empty. - = keep the wiki only on this machine" "$EM_WIKI_REMOTE" check_remote
+  if [ -d "$TMP/wiki" ]; then src="$TMP/wiki"; fi
+  if [ -e "$src/.git" ]; then origin="$(git -C "$src" remote get-url origin 2>/dev/null || true)"; fi
+  if [ -z "$EM_WIKI_REMOTE" ] && [ -n "$origin" ] && confirm "The wiki still has remote origin ($origin). Remove it?"; then remove_origin=1; fi
+else
+  EM_WIKI_REMOTE=""
+fi
+if is_wiki "$src"; then new_wiki=0; else new_wiki=1; fi
+
+wiki_local="$(sed -nE 's#^([^.#!*][^/*]*)/$#\1#p' "$src/.gitignore" 2>/dev/null | head -1 || true)"
+ask EM_LOCAL_DIR req "Name of a wiki subfolder that never leaves this machine (git-ignored), for work notes and daily plans" "${EM_LOCAL_DIR:-${wiki_local:-local}}" check_localdir
+
+commit_folder=0
+if [ "$EM_WIKI_MODE" = folder ]; then
+  root="$(repo_root_of "$EM_WIKI")"
+  rel="${EM_WIKI#$root/}"
+  if [ "$new_wiki" = 1 ] && confirm "Commit the new wiki folder to $root after setup?"; then commit_folder=1; fi
+else
+  root="$EM_WIKI"
 fi
 
-ask EM_PROJECT_GLOBS "Project folders inside a repo, globs relative to workspace (e.g. apps/* libs/*); blank = each repo is a project" "${EM_PROJECT_GLOBS:-}"
-ask EM_WIKI_MODE "Wiki as its own repo (repo) or a folder inside an existing repo (folder)" "${EM_WIKI_MODE:-repo}"
-case "$EM_WIKI_MODE" in repo|folder) ;; *) die "EM_WIKI_MODE must be repo or folder" ;; esac
-ask EM_WIKI "Wiki path" "${EM_WIKI:-$EM_WORKSPACE/em-wiki}"
-EM_WIKI="${EM_WIKI/#\~/$HOME}"
-EM_WIKI_REMOTE="${EM_WIKI_REMOTE:-}"
-[ "$EM_WIKI_MODE" = repo ] && ask EM_WIKI_REMOTE "Wiki git remote to clone (owner/repo or URL; blank = local only)" "$EM_WIKI_REMOTE"
-case "$EM_WIKI_REMOTE" in local|none) EM_WIKI_REMOTE="" ;; esac
+section "Projects" "EM sweeps every git repo in the workspace; each repo is one project unless you say otherwise."
+accounts="$(gh auth status 2>/dev/null | sed -nE 's/.*account ([^ ]+).*/\1/p' | paste -sd ' ' - || true)"
+if [ -n "$accounts" ]; then gh_kind=req; else gh_kind=opt; fi
+ask EM_GH_DEFAULT "$gh_kind" "gh account to use when a repo's owner isn't one of your logged-in accounts (logged in: ${accounts:-none})" "${EM_GH_DEFAULT:-${accounts%% *}}"
 
-is_empty_dir() { [ -z "$(ls -A "$1" 2>/dev/null | grep -vx .git)" ]; }
-if [ "$EM_WIKI_MODE" = repo ] && [ -n "$EM_WIKI_REMOTE" ] && [ ! -d "$EM_WIKI/.git" ] && is_empty_dir "$EM_WIKI"; then
+echo
+echo "Projects in $EM_WORKSPACE:"
+list_projects
+hints="$(glob_hints)"
+if [ -n "$hints" ]; then
+  echo "Folders inside repos that look like they hold several projects:"
+  echo "$hints"
+fi
+globs_before="$EM_PROJECT_GLOBS"
+ask EM_PROJECT_GLOBS opt "Does any repo hold several projects? Give their folders as globs (e.g. home/apps/*). Leave empty if each repo is one project" "$EM_PROJECT_GLOBS"
+if [ "$EM_PROJECT_GLOBS" != "$globs_before" ]; then
+  echo "Projects with these globs:"
+  list_projects
+fi
+ask EM_IGNORE opt "Projects EM should never touch (ids from the list; Learn/ covers everything under Learn)" "$EM_IGNORE"
+
+section "Privacy" "What must never leave this machine."
+ask EM_LOCAL_ONLY opt "Private projects (e.g. employer work): EM tracks them, but their notes stay in $EM_LOCAL_DIR/ and are never pushed" "$EM_LOCAL_ONLY"
+suggested="$(guard_suggestions)"
+if [ -n "$suggested" ]; then echo "  suggested from private projects' branches: $suggested"; fi
+ask EM_GUARD_EXTRA opt "Words that must never be pushed in the wiki, e.g. ticket prefixes or company names (regex, space-separated). Private project names are added automatically" "$EM_GUARD_EXTRA" check_guard
+
+guard_add=""
+guard_drop=""
+private_words=""
+for p in $EM_LOCAL_ONLY; do private_words="$private_words $(guard_word "$p")"; done
+for w in $private_words $EM_GUARD_EXTRA; do
+  has_guard "$w" || in_words "$w" $guard_add || guard_add="$guard_add $w"
+done
+for w in $saved_guard; do
+  in_words "$w" $EM_GUARD_EXTRA $private_words || ! has_guard "$w" || guard_drop="$guard_drop $w"
+done
+
+hooks=""
+if [ "$EM_WIKI_MODE" = folder ]; then
+  hooks="$(cd "$root" && git rev-parse --git-path hooks)"
+  case "$hooks" in /*) ;; *) hooks="$root/$hooks" ;; esac
+fi
+hook="$hooks/pre-commit"
+rules="$DIR/rules.md"
+detach="git -C \"$root\" remote remove origin"
+
+section "Review"
+for v in $VARS; do printf '  %-17s %s\n' "$v" "${!v:-(none)}"; done
+echo
+echo "Will:"
+[ -d "$TMP/wiki" ] && echo "  - clone $EM_WIKI_REMOTE into $EM_WIKI"
+if [ "$new_wiki" = 1 ]; then echo "  - create the wiki at $EM_WIKI"; else echo "  - reuse the wiki at $EM_WIKI"; fi
+if [ "$EM_WIKI_MODE" = repo ]; then
+  [ -e "$src/.git" ] || echo "  - make $EM_WIKI a git repo"
+  [ -n "$EM_WIKI_REMOTE" ] && [ -z "$origin" ] && echo "  - add remote origin $EM_WIKI_REMOTE"
+  [ "$remove_origin" = 1 ] && echo "  - remove remote origin ($origin)"
+  [ -z "$EM_WIKI_REMOTE" ] && [ -n "$origin" ] && [ "$remove_origin" = 0 ] && echo "  - keep remote origin ($origin); to detach: $detach"
+  [ "$new_wiki" = 1 ] && echo "  - commit the new wiki"
+else
+  grep -qs 'em-guard' "$hook" || echo "  - add the em guard to $hook"
+  [ "$commit_folder" = 1 ] && echo "  - commit the new wiki folder to $root"
+fi
+echo "  - write $CONFIG"
+[ -n "$guard_add" ] && echo "  - add $(echo $guard_add | wc -w | tr -d ' ') guard patterns:$guard_add"
+[ -n "$guard_drop" ] && echo "  - remove guard patterns:$guard_drop"
+[ -f "$rules" ] || echo "  - create $rules"
+echo
+
+if [ "$DEFAULTS" = 0 ] && ! confirm "Apply?"; then
+  echo "setup: cancelled, nothing written" >&2
+  exit 1
+fi
+
+applying=1
+mkdir -p "$DIR"
+if [ -d "$TMP/wiki" ]; then
   mkdir -p "$(dirname "$EM_WIKI")"
   rmdir "$EM_WIKI" 2>/dev/null || true
-  case "$EM_WIKI_REMOTE" in
-    *:*|/*|.*) git clone -q "$EM_WIKI_REMOTE" "$EM_WIKI" ;;
-    *) gh repo clone "$EM_WIKI_REMOTE" "$EM_WIKI" -- -q ;;
-  esac || die "could not clone $EM_WIKI_REMOTE"
+  mv "$TMP/wiki" "$EM_WIKI"
   echo "Cloned wiki from $EM_WIKI_REMOTE"
 fi
 
-wiki_local="$(sed -nE 's#^([^.#!*][^/*]*)/$#\1#p' "$EM_WIKI/.gitignore" 2>/dev/null | head -1 || true)"
-case "${EM_LOCAL_DIR:-}" in ""|*/*|.*) EM_LOCAL_DIR="" ;; esac
-while :; do
-  ask EM_LOCAL_DIR "Name of the wiki's private subfolder, git-ignored, for local-only notes (a folder name, not a project)" "${EM_LOCAL_DIR:-${wiki_local:-local}}"
-  case "$EM_LOCAL_DIR" in ""|*/*|.*|*" "*) echo "  must be a plain folder name like 'local' or 'work'" >&2; [ "$DEFAULTS" = 1 ] && die "bad EM_LOCAL_DIR" ;; *) break ;; esac
+config_tmp="$(mktemp "$DIR/.config.XXXXXX")"
+write_config "$config_tmp"
+mv -f "$config_tmp" "$CONFIG"
+
+[ -f "$GUARD" ] || echo "# one extended regex per line; wiki commits matching any are rejected" > "$GUARD"
+for w in $guard_drop; do
+  grep -vxF -- "$w" "$GUARD" > "$GUARD.tmp" || true
+  mv -f "$GUARD.tmp" "$GUARD"
 done
+for w in $guard_add; do echo "$w" >> "$GUARD"; done
 
-accounts="$(gh auth status 2>/dev/null | sed -nE 's/.*account ([^ ]+).*/\1/p' | paste -sd ' ' - || true)"
-ask EM_GH_DEFAULT "Default gh account (logged in: ${accounts:-none})" "${EM_GH_DEFAULT:-${accounts%% *}}"
-
-if [ -e "$EM_WIKI" ] && ! is_empty_dir "$EM_WIKI" && ! grep -qs '^# EM wiki schema' "$EM_WIKI/CLAUDE.md"; then
-  die "$EM_WIKI exists and is not an em wiki; pick another path"
-fi
-EM_WIKI="$(abspath "$EM_WIKI")"
-
-EM_IGNORE="${EM_IGNORE:-}"; EM_LOCAL_ONLY="${EM_LOCAL_ONLY:-}"
-write_config
-echo
-echo "Projects:"
-EM_CONFIG="$CONFIG" bash "$SKILL/sweep.sh" --list | sed 's/^/  /'
-echo
-ask EM_IGNORE "Projects to ignore, never swept or written about (space-separated ids; folder/ covers all under it)" "$EM_IGNORE"
-ask EM_LOCAL_ONLY "Local-only projects, notes kept in the wiki's $EM_LOCAL_DIR/ and never pushed (space-separated ids from the list above)" "$EM_LOCAL_ONLY"
-write_config
-
-guard="$DIR/guard-patterns"
-[ -f "$guard" ] || echo "# one extended regex per line; wiki commits matching any are rejected" > "$guard"
-for p in $EM_LOCAL_ONLY; do
-  re="$(basename "$p" | sed 's/[.[\*^$()+?{|]/\\&/g')"
-  grep -qxF "$re" "$guard" || echo "$re" >> "$guard"
-done
-ask EM_GUARD_EXTRA "Extra guard regex (ticket prefixes, org names; blank = none)" "${EM_GUARD_EXTRA:-}"
-[ -n "$EM_GUARD_EXTRA" ] && { grep -qxF "$EM_GUARD_EXTRA" "$guard" || echo "$EM_GUARD_EXTRA" >> "$guard"; }
-
-rules="$DIR/rules.md"
 if [ ! -f "$rules" ]; then
   {
     echo "# em rules"
@@ -186,48 +374,39 @@ if [ ! -f "$rules" ]; then
   } > "$rules"
 fi
 
-if grep -qs '^# EM wiki schema' "$EM_WIKI/CLAUDE.md"; then
+if [ "$new_wiki" = 0 ]; then
   echo "Reusing existing wiki at $EM_WIKI"
-  new_wiki=0
 else
+  mkdir -p "$EM_WIKI"
   cp -R "$SKILL/wiki-template/." "$EM_WIKI/"
   for f in CLAUDE.md index.md .gitignore; do sedi "s#local/#$EM_LOCAL_DIR/#g" "$EM_WIKI/$f"; done
-  new_wiki=1
 fi
 mkdir -p "$EM_WIKI/$EM_LOCAL_DIR/raw" "$EM_WIKI/$EM_LOCAL_DIR/days"
 [ -f "$EM_WIKI/$EM_LOCAL_DIR/index.md" ] || echo "# Local index" > "$EM_WIKI/$EM_LOCAL_DIR/index.md"
 
 if [ "$EM_WIKI_MODE" = repo ]; then
-  root="$EM_WIKI"
-  [ -d "$root/.git" ] || git -C "$root" init -q
+  [ -e "$root/.git" ] || git -C "$root" init -q
   git -C "$root" config core.hooksPath .githooks
   git -C "$root" config em.localdir "$EM_LOCAL_DIR"
   git -C "$root" config em.wikidir .
-  if [ -n "$EM_WIKI_REMOTE" ] && ! git -C "$root" remote get-url origin >/dev/null 2>&1; then
+  if [ -n "$EM_WIKI_REMOTE" ] && [ -z "$origin" ]; then
     case "$EM_WIKI_REMOTE" in *:*|/*|.*) url="$EM_WIKI_REMOTE" ;; *) url="git@github.com:$EM_WIKI_REMOTE.git" ;; esac
     git -C "$root" remote add origin "$url"
   fi
-  if [ -z "$EM_WIKI_REMOTE" ] && origin="$(git -C "$root" remote get-url origin 2>/dev/null)"; then
-    if confirm "Wiki is local only but still has remote origin ($origin). Remove it?"; then
-      git -C "$root" remote remove origin
-      echo "Removed wiki remote origin ($origin)"
-    else
-      echo "Wiki still has remote origin ($origin); to detach: git -C \"$root\" remote remove origin" >&2
-    fi
+  if [ "$remove_origin" = 1 ]; then
+    git -C "$root" remote remove origin
+    echo "Removed wiki remote origin ($origin)"
+  elif [ -z "$EM_WIKI_REMOTE" ] && [ -n "$origin" ]; then
+    echo "Wiki still has remote origin ($origin); to detach: $detach" >&2
   fi
   if [ "$new_wiki" = 1 ]; then
     { git -C "$root" add -A && git -C "$root" commit -qm "init: em wiki"; } || die "initial wiki commit failed"
     echo "Created wiki repo at $root"
   fi
 else
-  root="$(git -C "$EM_WIKI/.." rev-parse --show-toplevel 2>/dev/null)" || die "folder mode: $EM_WIKI is not inside a git repo"
-  rel="${EM_WIKI#$root/}"
   rm -rf "$EM_WIKI/.githooks"
   git -C "$root" config em.localdir "$rel/$EM_LOCAL_DIR"
   git -C "$root" config em.wikidir "$rel"
-  hooks="$(cd "$root" && git rev-parse --git-path hooks)"
-  case "$hooks" in /*) ;; *) hooks="$root/$hooks" ;; esac
-  hook="$hooks/pre-commit"
   line='[ -f "$HOME/.claude/skills/em/guard.sh" ] && { bash "$HOME/.claude/skills/em/guard.sh" || exit 1; } # em-guard'
   if ! grep -qs 'em-guard' "$hook"; then
     mkdir -p "$hooks"
@@ -236,7 +415,7 @@ else
     chmod +x "$hook"
     echo "Added em guard to $hook (an earlier 'exec' in that hook would skip it)"
   fi
-  if [ "$new_wiki" = 1 ] && confirm "Commit the new wiki folder to $root now?"; then
+  if [ "$commit_folder" = 1 ]; then
     git -C "$root" add -- "$rel" && git -C "$root" commit -qm "init: em wiki" -- "$rel"
   fi
 fi
@@ -244,9 +423,10 @@ fi
 probe="$EM_WIKI/.em-guard-selftest.md"
 echo "em-guard-selftest" > "$probe"
 git -C "$root" add -f -- "$probe"
-test_patterns="$(mktemp)"; echo "em-guard-selftest" > "$test_patterns"
+test_patterns="$TMP/selftest-patterns"
+echo "em-guard-selftest" > "$test_patterns"
 if (cd "$root" && EM_GUARD_PATTERNS="$test_patterns" bash "$SKILL/guard.sh" >/dev/null 2>&1); then guard_ok=0; else guard_ok=1; fi
-git -C "$root" reset -q -- "$probe"; rm -f "$probe" "$test_patterns"
+git -C "$root" reset -q -- "$probe"; rm -f "$probe"
 [ "$guard_ok" = 1 ] || die "guard self-test failed: a staged match was not rejected"
 
 cat <<EOF
@@ -254,7 +434,7 @@ cat <<EOF
 Done.
   config:          $CONFIG
   rules:           $rules
-  guard patterns:  $guard
+  guard patterns:  $GUARD
   wiki:            $EM_WIKI ($EM_WIKI_MODE mode${EM_WIKI_REMOTE:+, remote $EM_WIKI_REMOTE}, guard self-test passed)
 
 Shell function:   em() { cd "$EM_WORKSPACE" && claude --resume em "\$@"; }
