@@ -13,13 +13,13 @@ This is one long-lived session named `em`. It is compacted, never cleared. Every
 
 This skill is shared across machines; everything machine-specific lives in `<config>` (`$EM_CONFIG_DIR`, default `~/.config/em`), written by `setup.sh`:
 
-- `config`: shell variables. `EM_WORKSPACE`, `EM_WIKI`, `EM_LOCAL_DIR` are the `<workspace>`, `<wiki>`, `<local>` below; `EM_WIKI_MODE` is `repo` (wiki is its own git repo) or `folder` (wiki is a folder inside a repo, such as a home repo). `bash ~/.claude/skills/em/setup.sh --help` documents every variable.
+- `config`: shell variables. `EM_WORKSPACE`, `EM_WIKI`, `EM_LOCAL_DIR` are the `<workspace>`, `<wiki>`, `<local>` below; `EM_WIKI_MODE` is `repo` (wiki is its own git repo) or `folder` (wiki is a folder inside a repo, such as a home repo). `bash ${CLAUDE_SKILL_DIR}/setup.sh --help` documents every variable.
 - `rules.md`: free-form rules and extra sweep sources. Edit it when the user states a new rule.
 - `guard-patterns`: one regex per line; the guard rejects wiki commits matching any of them.
 
 ### Projects
 
-A **project** is a git repo in `<workspace>`, or a folder matching `EM_PROJECT_GLOBS` inside one (a home repo holding many projects). `bash ~/.claude/skills/em/sweep.sh --list` prints their ids. Every project is tracked unless the config gives it a rule:
+A **project** is a git repo in `<workspace>`, or a folder matching `EM_PROJECT_GLOBS` inside one (a home repo holding many projects). `bash ${CLAUDE_SKILL_DIR}/sweep.sh --list` prints their ids. Every project is tracked unless the config gives it a rule:
 
 - `EM_IGNORE`: invisible to EM. Sweeps skip it; the wiki holds nothing about it.
 - `EM_LOCAL_ONLY`: tracked, with every page, source and claim about it (repo, tickets, people, organisation) inside `<wiki>/<local>/`. Its identifying names belong in `guard-patterns`.
@@ -35,7 +35,7 @@ A **project** is a git repo in `<workspace>`, or a folder matching `EM_PROJECT_G
 
 ## Setup
 
-Offer two routes: the user runs `bash ~/.claude/skills/em/setup.sh` in a terminal and answers its prompts, or you interview them in chat, one question per variable in `setup.sh --help` (current values as defaults), then run it as `EM_...=... bash ~/.claude/skills/em/setup.sh --defaults`. Done when the script prints "guard self-test passed".
+Offer two routes: the user runs `bash ${CLAUDE_SKILL_DIR}/setup.sh` in a terminal and answers its prompts, or you interview them in chat, one question per variable in `setup.sh --help` that applies here (current values as defaults), then run it as `EM_...=... bash ${CLAUDE_SKILL_DIR}/setup.sh --defaults`. Done when the script prints "guard self-test passed".
 
 ## Plan
 
@@ -50,7 +50,7 @@ The daily plan is a **query** whose answer is worth keeping.
 
 Delegate to one background subagent. Brief it to:
 
-- run `bash ~/.claude/skills/em/sweep.sh`;
+- run `bash ${CLAUDE_SKILL_DIR}/sweep.sh`;
 - run every extra sweep source in `rules.md`;
 - list wiki claims about open work dated more than 7 days ago with no newer claim;
 - write the report to `<local>/raw/<today>-sweep.md` as metadata only: repo, branch, PR title, ticket key, status, dirty/stash/unpushed counts.
@@ -69,7 +69,7 @@ When a task plainly recurs, offer a recurring job: a cloud routine, or a local o
 
 ### Procedures
 
-Some procedures live in Matt Pocock's skills (plugin `mattpocock-skills@mattpocock`). Resolve a procedure's path with `bash ~/.claude/skills/em/matt.sh <name>`, read that `SKILL.md`, and follow it.
+Some procedures live in Matt Pocock's skills (plugin `mattpocock-skills@mattpocock`). Resolve a procedure's path with `bash ${CLAUDE_SKILL_DIR}/matt.sh <name>`, read that `SKILL.md`, and follow it.
 
 - **Retro** (`retro`): run a retro on about one in five of your subagents' sessions, including those an `implement-spec` run dispatches. Pick first the ones where something went wrong. In place of retro's last step, decide yourself which candidates are worth pursuing, then offer them.
 - **Large chunks of work**: write a spec with `to-spec`, break it into tickets with `to-tickets`, publish both to the repo's issue tracker, then implement them with `implement-spec`. A repo without `/setup-matt-pocock-skills` configured gets that first. Projects whose rules name another ticket system keep their work there.

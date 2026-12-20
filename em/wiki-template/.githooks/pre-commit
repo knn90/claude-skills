@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
-guard="$HOME/.claude/skills/em/guard.sh"
+guard="${EM_SKILL_DIR:-$HOME/.claude/skills/em}/guard.sh"
 [ -f "$guard" ] || { echo "pre-commit: $guard missing; install the em skill" >&2; exit 1; }
 exec bash "$guard"

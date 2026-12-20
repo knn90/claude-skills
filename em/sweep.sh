@@ -18,12 +18,14 @@ in_list() {
   return 1
 }
 ignored() { in_list "$1" ${EM_IGNORE:-}; }
+is_wiki() { grep -qs '^# EM wiki schema' "$1/CLAUDE.md"; }
 id_of() { [ "$1" = "$ROOT" ] && basename "$ROOT" || echo "${1#$ROOT/}"; }
 
 repos() {
   find "$ROOT" -maxdepth 4 -name .git \( -type d -o -type f \) -not -path '*/node_modules/*' 2>/dev/null \
     | sed 's#/\.git$##' | sort | while read -r r; do
       [ "$(cd "$r" && pwd -P)" = "$WIKI_PHYS" ] && continue
+      is_wiki "$r" && continue
       echo "$r"
     done
 }
@@ -37,6 +39,7 @@ projects_in() {
       case "$d/" in "$repo"/?*) ;; *) continue ;; esac
       [ "$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)" = "$top" ] || continue
       [ "$(cd "$d" && pwd -P)" = "$WIKI_PHYS" ] && continue
+      is_wiki "$d" && continue
       echo "$d"
     done
   done | sort -u
@@ -48,7 +51,7 @@ gh_user_for() {
   alias="$(echo "$remote" | sed -nE 's#^git@github-([^:]+):.*#\1#p')"
   owner="$(echo "$remote" | sed -nE 's#.*[:/]([^/]+)/[^/]+$#\1#p')"
   for u in $alias $owner; do
-    echo "$gh_accounts" | grep -qx "$u" && { echo "$u"; return; }
+    echo "$gh_accounts" | grep -x "$u" >/dev/null && { echo "$u"; return; }
   done
   echo "${EM_GH_DEFAULT:-$(echo "$gh_accounts" | head -1)}"
 }

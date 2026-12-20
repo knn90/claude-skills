@@ -7,6 +7,8 @@ usage: e2e.sh [--keep] [--model <model>]
 
 Runs real headless /em sessions (sweep, then plan) against a throwaway workspace and checks
 the wiki they leave behind. Uses your Claude account; takes a few minutes.
+Tests this checkout: a copy goes to the sandbox workspace's .claude/skills/em, and sessions run
+with --setting-sources project so the installed ~/.claude/skills/em is not loaded.
 Touches nothing outside the sandbox: config goes to EM_CONFIG_DIR inside it.
 EOF
 }
@@ -22,18 +24,19 @@ while [ $# -gt 0 ]; do
 done
 
 SKILL="$(cd "$(dirname "$0")/.." && pwd)"
-[ "$(cd "$HOME/.claude/skills/em" 2>/dev/null && pwd -P)" = "$(cd "$SKILL" && pwd -P)" ] \
-  || { echo "e2e: ~/.claude/skills/em must link to $SKILL (run install.sh)" >&2; exit 2; }
 
 BOX="$(mktemp -d "${TMPDIR:-/tmp}/em-e2e.XXXXXX")"
 BOX="$(cd "$BOX" && pwd -P)"
 case "$BOX" in "$(cd "$HOME/.claude" && pwd -P)"/*) rm -rf "$BOX"; echo "e2e: sandbox must be outside ~/.claude (protected path); unset TMPDIR" >&2; exit 2 ;; esac
 WS="$BOX/ws"; CFG="$BOX/config"; LOG="$BOX/logs"; TODAY="$(date +%F)"
-mkdir -p "$WS" "$CFG" "$LOG"
+mkdir -p "$WS/.claude/skills" "$CFG" "$LOG"
+cp -R "$SKILL" "$WS/.claude/skills/em"
+export EM_SKILL_DIR="$WS/.claude/skills/em"
 export EM_CONFIG_DIR="$CFG"
 g() { git -C "$1" -c user.name=e2e -c user.email=e2e@example.com "${@:2}"; }
 
 echo "sandbox: $BOX"
+echo "skill under test: $SKILL"
 
 HOME_REPO="$WS/home"
 mkdir -p "$HOME_REPO/apps/shop" "$HOME_REPO/apps/acme-portal" "$HOME_REPO/apps/secret-lab"
@@ -61,8 +64,8 @@ heads_before="$(g "$HOME_REPO" rev-parse HEAD; g "$BLOG" rev-parse HEAD)"
 
 EM_NAME=Tester EM_WORKSPACE="$WS" EM_WIKI="$WS/em-wiki" EM_WIKI_REMOTE="$REMOTE" EM_LOCAL_DIR=local \
   EM_GH_DEFAULT="" EM_PROJECT_GLOBS="home/apps/*" EM_IGNORE="home/apps/secret-lab" \
-  EM_LOCAL_ONLY="home/apps/acme-portal" EM_GUARD_EXTRA="ACME-[0-9]" \
-  bash "$SKILL/setup.sh" --defaults > "$LOG/setup.txt" 2>&1 || { cat "$LOG/setup.txt"; exit 1; }
+  EM_LOCAL_ONLY="home/apps/acme-portal" EM_GUARD_EXTRA="ACME-[0-9]" EM_GIT_NAME=e2e EM_GIT_EMAIL=e2e@example.com \
+  bash "$EM_SKILL_DIR/setup.sh" --defaults > "$LOG/setup.txt" 2>&1 || { cat "$LOG/setup.txt"; exit 1; }
 WIKI="$WS/em-wiki"
 project_snapshot="$(cd "$HOME_REPO" && git status --porcelain -- apps; git diff -- apps | shasum)"
 init_head="$(g "$WIKI" rev-parse HEAD)"
@@ -72,7 +75,7 @@ run() {
   local name="$1" prompt="$2"
   echo "running /em $name ..."
   (cd "$WS" && claude -p "$prompt" ${MODEL:+--model "$MODEL"} \
-    --permission-mode acceptEdits --allowedTools "Bash Read Write Edit Glob Grep Agent" \
+    --setting-sources project --permission-mode acceptEdits --allowedTools "Bash Read Write Edit Glob Grep Agent" \
     --append-system-prompt "$HEADLESS" --no-session-persistence) > "$LOG/$name.txt" 2>&1
   echo "  exit $? (log: $LOG/$name.txt)"
 }
