@@ -437,7 +437,83 @@ case_q12() {
   unbase
 }
 
-ALL="q2 q3 q4 q5 q6 q12 q10 q16 q9 q11 q14 q15 q17 q18 q19 q24 q26"
+case_q7() {
+  new_case q7; base
+  local G="$EM_CONFIG_DIR/guard-patterns"
+  EM_LOCAL_ONLY=beta EM_GUARD_EXTRA="ACME-[0-9]" D
+  check "auto guard word marked on its own line above (q7b)" test "$(grep -A1 -x '# auto:beta' "$G" | tail -1)" = beta
+  echo manualword >> "$G"
+  echo "beta was here" > "$WS/em-wiki/b.md"; g "$WS/em-wiki" add b.md
+  check "guard still rejects the marked word" bash -c "! git -C '$WS/em-wiki' commit -qm b"
+  g "$WS/em-wiki" reset -q; rm "$WS/em-wiki/b.md"
+  EM_LOCAL_ONLY=- EM_GUARD_EXTRA=- D
+  check "review lists removed patterns" out_has "remove guard patterns: beta ACME-[0-9]"
+  check "un-privated project's word and marker removed" bash -c "! grep -qx beta '$G' && ! grep -q 'auto:beta' '$G'"
+  check "dropped extra word removed" bash -c "! grep -qxF 'ACME-[0-9]' '$G'"
+  check "manual line untouched" grep -qx manualword "$G"
+  echo alpha >> "$G"
+  EM_LOCAL_ONLY=alpha D
+  check "existing manual line not duplicated or marked" bash -c "[ \$(grep -cx alpha '$G') = 1 ] && ! grep -q 'auto:alpha' '$G'"
+  EM_LOCAL_ONLY=- D
+  check "manual line kept after un-privating" grep -qx alpha "$G"
+  unbase
+}
+
+case_q8() {
+  new_case q8; base
+  EM_PROJECT_GLOBS="home/apps/*" D
+  echo "notes on acme-portal" > "$WS/em-wiki/portal.md"
+  g "$WS/em-wiki" add portal.md && g "$WS/em-wiki" commit -qm "ingest: portal"
+  EM_LOCAL_ONLY=home/apps/acme-portal D
+  check "review warns about shared pages naming the new private project" out_has "1 shared pages mention home/apps/acme-portal ('acme-portal'); run /em lint"
+  check "page not moved" test -f "$WS/em-wiki/portal.md"
+  EM_LOCAL_ONLY=home/apps/acme-portal D
+  check "no warning once already private" out_lacks "shared pages mention"
+  unbase
+}
+
+case_q13() {
+  new_case q13; base
+  EM_GUARD_EXTRA='abc' D;   check "word under 4 chars refused" out_has "abc: shorter than 4 characters"
+  EM_GUARD_EXTRA='.*.*' D;  check "regex matching empty text refused" out_has ".*.*: matches empty text"
+  EM_GUARD_EXTRA='.*' D;    check ".* refused" out_has "bad EM_GUARD_EXTRA"
+  EM_GUARD_EXTRA='wiki' D;  check "word in wiki template refused" out_has "wiki: matches the wiki template"
+  EM_GUARD_EXTRA='a(bcd' D; check "invalid regex refused" out_has "a(bcd: not a valid regex"
+  check "refused: nothing written" test ! -e "$EM_CONFIG_DIR"
+  mkdir -p "$WS/home/apps/xy" && echo xy > "$WS/home/apps/xy/README.md" && g "$WS/home" add -A && g "$WS/home" commit -qm xy
+  EM_PROJECT_GLOBS="home/apps/*" EM_LOCAL_ONLY="home/apps/xy home/apps/acme-portal" D
+  check "short private name: setup still applies" rc_is 0
+  check "short private name: review says no guard word" out_has "no guard word for home/apps/xy ('xy': shorter than 4 characters)"
+  check "full folder name used as guard word" grep -qx acme-portal "$EM_CONFIG_DIR/guard-patterns"
+  check "short word not added" bash -c "! grep -qx xy '$EM_CONFIG_DIR/guard-patterns'"
+  unbase
+}
+
+case_q23() {
+  new_case q23; base
+  EM_IGNORE="nonexistent" EM_LOCAL_ONLY="alpah" EM_PROJECT_GLOBS="nope/*" D
+  check "unknown ids not rejected" rc_is 0
+  check "review warns on unknown ignore id" out_has "nonexistent matches no project"
+  check "review warns on unknown private id" out_has "alpah matches no project"
+  check "review warns on glob matching nothing" out_has "glob nope/* matches no folder"
+  EM_IGNORE="Learn/ alpha" EM_LOCAL_ONLY=- EM_PROJECT_GLOBS=- D
+  check "known ids not warned" out_lacks "alpha matches no project"
+  unbase
+}
+
+case_q25() {
+  new_case q25; base
+  mkrepo "$WS/r one"
+  EM_LOCAL_ONLY="r one" D
+  check "id with a space refused in private list" out_has "'r one' has a space in its name"
+  check "refusal says rename the folder" out_has "rename that folder (e.g. r-one)"
+  EM_IGNORE="one" D
+  check "id with a space refused in ignore list" out_has "bad EM_IGNORE"
+  check "refused: nothing written" test ! -e "$EM_CONFIG_DIR"
+  unbase
+}
+
+ALL="q2 q3 q4 q5 q6 q7 q8 q12 q13 q23 q25 q10 q16 q9 q11 q14 q15 q17 q18 q19 q24 q26"
 for c in ${CASES:-$ALL}; do "case_$c"; done
 
 echo

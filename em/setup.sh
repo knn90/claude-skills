@@ -52,9 +52,14 @@ If git has no user.name/email, asks for them and sets them in the wiki repo only
 
 == Privacy ==  What must never leave this machine
   EM_LOCAL_ONLY     optional. Private projects (e.g. employer work): EM tracks them, but their notes stay in
-                    <EM_LOCAL_DIR>/ and are never pushed
+                    <EM_LOCAL_DIR>/ and are never pushed. Each one's folder name goes to guard-patterns under a
+                    "# auto:<id>" line and leaves when the project stops being private; hand-written lines
+                    are never touched. Newly private: review counts shared pages that mention it.
   EM_GUARD_EXTRA    optional. Words that must never be pushed in the wiki, e.g. ticket prefixes or company names
-                    (regex, space-separated). Private project names are added automatically
+                    (regex, space-separated). Private project names are added automatically.
+                    Refused: under 4 characters, matching empty text, or matching the wiki template.
+Ids in EM_IGNORE / EM_LOCAL_ONLY that match no project are warned about in the review; ids with a space
+are refused (lists are space-separated; rename the folder).
 EOF
 }
 
@@ -110,7 +115,6 @@ is_empty_dir() {
 }
 git_dirs() { find "$1" -maxdepth 4 -name .git \( -type d -o -type f \) -not -path '*/node_modules/*' 2>/dev/null; }
 guard_word() { basename "$1" | sed 's/[.[\*^$()+?{|]/\\&/g'; }
-has_guard() { grep -qsxF -- "$1" "$GUARD"; }
 in_words() { local x="$1" w; shift; for w in "$@"; do [ "$w" = "$x" ] && return 0; done; return 1; }
 shq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 sedi() { sed -i.bak "$1" "$2" && rm "$2.bak"; }
@@ -139,10 +143,13 @@ repo_root_of() {
   git -C "$p" rev-parse --show-toplevel 2>/dev/null
 }
 
+manual_guards() { [ -f "$GUARD" ] && awk 'm { m = 0; next } /^# auto:/ { m = 1; next } /^[[:space:]]*(#|$)/ { next } { print }' "$GUARD"; }
+auto_guard_ids() { sed -n 's/^# auto://p' "$GUARD" 2>/dev/null; }
+has_manual_guard() { manual_guards | grep -qxF -- "$1"; }
 legacy_guard_extra() {
   local p
   [ -f "$GUARD" ] || return 0
-  grep -vE '^[[:space:]]*(#|$)' "$GUARD" \
+  manual_guards \
     | grep -vxF -f <(for p in ${EM_LOCAL_ONLY:-}; do guard_word "$p"; done) | paste -sd ' ' - || true
 }
 saved_guard=""
@@ -306,11 +313,39 @@ check_localdir() {
     [Rr][Aa][Ww]) complain "raw/ holds the wiki's shared sources; pick another name" ;;
   esac
 }
+guard_problem() {
+  local rc=0
+  grep -qE -- "$1" /dev/null 2>/dev/null || rc=$?
+  if [ "$rc" = 2 ]; then echo "not a valid regex"
+  elif [ "${#1}" -lt 4 ]; then echo "shorter than 4 characters"
+  elif printf '\n' | grep -qE -- "$1"; then echo "matches empty text"
+  elif cat "$SKILL/wiki-template/CLAUDE.md" "$SKILL/wiki-template/index.md" "$SKILL/wiki-template/.gitignore" | grep -qiE -- "$1"; then echo "matches the wiki template, so every wiki commit would be rejected"
+  fi
+}
 check_guard() {
-  local w
+  local w problem
   for w in $val; do
-    grep -qE -- "$w" /dev/null 2>/dev/null
-    [ $? = 2 ] && { complain "not a valid regex: $w"; return; }
+    problem="$(guard_problem "$w")"
+    [ -z "$problem" ] || { complain "$w: $problem"; return; }
+  done
+  return 0
+}
+id_matches() {
+  local w="$1" id
+  while IFS= read -r id; do
+    { [ "$id" = "$w" ] || [ "${id##*/}" = "$w" ]; } && return 0
+    case "$w" in */) case "$id/" in "$w"*) return 0 ;; esac ;; esac
+  done <<< "$project_ids"
+  return 1
+}
+check_ids() {
+  local w id
+  for w in $val; do
+    id_matches "$w" && continue
+    while IFS= read -r id; do
+      case "$id" in *" "*) ;; *) continue ;; esac
+      case " $id " in *" $w "*) complain "'$id' has a space in its name and these lists are space-separated; rename that folder (e.g. ${id// /-}) and re-run"; return ;; esac
+    done <<< "$project_ids"
   done
   return 0
 }
@@ -330,9 +365,11 @@ glob_hints() {
         [ "$n" -ge 2 ] && echo "  ${d#$EM_WORKSPACE/}/*  ($n projects: $(echo "$kids" | head -3 | sed 's#.*/##' | paste -sd ' ' -) ...)"
       done | head -15 || true
 }
+project_ids=""
 list_projects() {
   EM_IGNORE="" write_config "$TMP/config"
-  EM_CONFIG="$TMP/config" bash "$SKILL/sweep.sh" --list 2>&1 | sed 's/^/  /' || true
+  project_ids="$(EM_CONFIG="$TMP/config" bash "$SKILL/sweep.sh" --list 2>/dev/null || true)"
+  if [ -n "$project_ids" ]; then printf '%s\n' "$project_ids" | sed 's/^/  /'; else echo "  (none found)"; fi
 }
 guard_suggestions() {
   local p
@@ -438,24 +475,59 @@ if [ "$EM_PROJECT_GLOBS" != "$globs_before" ]; then
   echo "Projects with these globs:"
   list_projects
 fi
-ask EM_IGNORE opt "Projects EM should never touch (ids from the list; Learn/ covers everything under Learn)" "$EM_IGNORE"
+ask EM_IGNORE opt "Projects EM should never touch (ids from the list; Learn/ covers everything under Learn)" "$EM_IGNORE" check_ids
 
 section "Privacy" "What must never leave this machine."
-ask EM_LOCAL_ONLY opt "Private projects (e.g. employer work): EM tracks them, but their notes stay in $EM_LOCAL_DIR/ and are never pushed" "$EM_LOCAL_ONLY"
+ask EM_LOCAL_ONLY opt "Private projects (e.g. employer work): EM tracks them, but their notes stay in $EM_LOCAL_DIR/ and are never pushed" "$EM_LOCAL_ONLY" check_ids
 suggested="$(guard_suggestions)"
 if [ -n "$suggested" ]; then echo "  suggested from private projects' branches: $suggested"; fi
 ask EM_GUARD_EXTRA opt "Words that must never be pushed in the wiki, e.g. ticket prefixes or company names (regex, space-separated). Private project names are added automatically" "$EM_GUARD_EXTRA" check_guard
 
+auto_add=""
+auto_drop=""
+warns=""
+warn() { warns="$warns$1"$'\n'; }
+extra_add=""
+extra_drop=""
+auto_ids="$(auto_guard_ids | paste -sd ' ' - || true)"
+for p in $EM_LOCAL_ONLY; do
+  w="$(guard_word "$p")"
+  problem="$(guard_problem "$w")"
+  if [ -n "$problem" ]; then warn "no guard word for $p ('$w': $problem); add a longer one to EM_GUARD_EXTRA"; continue; fi
+  in_words "$p" $auto_ids || has_manual_guard "$w" || auto_add="$auto_add $p"
+done
+for p in $auto_ids; do
+  in_words "$p" $EM_LOCAL_ONLY && [ -z "$(guard_problem "$(guard_word "$p")")" ] || auto_drop="$auto_drop $p"
+done
+for w in $EM_GUARD_EXTRA; do has_manual_guard "$w" || in_words "$w" $extra_add || extra_add="$extra_add $w"; done
+for w in $saved_guard; do
+  in_words "$w" $EM_GUARD_EXTRA || ! has_manual_guard "$w" || extra_drop="$extra_drop $w"
+done
 guard_add=""
 guard_drop=""
-private_words=""
-for p in $EM_LOCAL_ONLY; do private_words="$private_words $(guard_word "$p")"; done
-for w in $private_words $EM_GUARD_EXTRA; do
-  has_guard "$w" || in_words "$w" $guard_add || guard_add="$guard_add $w"
+for p in $auto_add; do guard_add="$guard_add $(guard_word "$p")"; done
+for p in $auto_drop; do guard_drop="$guard_drop $(awk -v m="# auto:$p" 'f { print; exit } $0 == m { f = 1 }' "$GUARD")"; done
+guard_add="$guard_add $extra_add"
+guard_drop="$guard_drop $extra_drop"
+guard_add="$(echo $guard_add)"
+guard_drop="$(echo $guard_drop)"
+
+for w in $EM_IGNORE $EM_LOCAL_ONLY; do id_matches "$w" || warn "$w matches no project in the list (typo?)"; done
+set +f
+for gl in $EM_PROJECT_GLOBS; do
+  m=0
+  for d in "$EM_WORKSPACE"/$gl; do [ -d "$d" ] && m=1; done
+  [ "$m" = 1 ] || warn "glob $gl matches no folder in $EM_WORKSPACE"
 done
-for w in $saved_guard; do
-  in_words "$w" $EM_GUARD_EXTRA $private_words || ! has_guard "$w" || guard_drop="$guard_drop $w"
-done
+set -f
+if [ -d "$src" ]; then
+  for p in $EM_LOCAL_ONLY; do
+    in_words "$p" $saved_EM_LOCAL_ONLY && continue
+    w="$(guard_word "$p")"
+    n="$(find "$src" -name '*.md' -not -path "$src/.git/*" -not -path "$src/$EM_LOCAL_DIR/*" -exec grep -liE -- "$w" {} + 2>/dev/null | wc -l | tr -d " " || true)"
+    [ "$n" = 0 ] || warn "$n shared pages mention $p ('$w'); run /em lint to move them into $EM_LOCAL_DIR/ (setup moves nothing)"
+  done
+fi
 
 outer=""
 outer_exclude=""
@@ -484,6 +556,11 @@ for p in $EM_LOCAL_ONLY; do grep -qsxF -- "### $p" "$rules" || rules_add="$rules
 
 section "Review"
 for v in $VARS; do printf '  %-17s %s\n' "$v" "${!v:-(none)}"; done
+if [ -n "$warns" ]; then
+  echo
+  echo "Check:"
+  printf '%s' "$warns" | sed 's/^/  ! /'
+fi
 echo
 echo "Will:"
 if [ -n "$copy_from" ]; then
@@ -508,8 +585,8 @@ else
   [ "$commit_folder" = 1 ] && echo "  - commit the new wiki folder to $root"
 fi
 [ -n "$git_name$git_email" ] && echo "  - set git identity${git_name:+ user.name=$git_name}${git_email:+ user.email=$git_email} in $root (repo config only)"
-[ -n "$guard_add" ] && echo "  - add $(echo $guard_add | wc -w | tr -d ' ') guard patterns:$guard_add"
-[ -n "$guard_drop" ] && echo "  - remove guard patterns:$guard_drop"
+[ -n "$guard_add" ] && echo "  - add $(echo $guard_add | wc -w | tr -d ' ') guard patterns: $guard_add"
+[ -n "$guard_drop" ] && echo "  - remove guard patterns: $guard_drop"
 [ -f "$rules" ] || echo "  - create $rules"
 [ -n "$rules_add" ] && echo "  - add private projects to $rules:$rules_add"
 echo "  - test that the wiki's pre-commit hook rejects a guarded word"
@@ -531,11 +608,16 @@ if [ -d "$TMP/wiki" ]; then
 fi
 
 [ -f "$GUARD" ] || echo "# one extended regex per line; wiki commits matching any are rejected" > "$GUARD"
-for w in $guard_drop; do
-  grep -vxF -- "$w" "$GUARD" > "$GUARD.tmp" || true
+if [ -n "$auto_drop$extra_drop" ]; then
+  awk -v ids=" $auto_drop " -v words=" $extra_drop " '
+    skip { skip = 0; next }
+    /^# auto:/ { if (index(ids, " " substr($0, 8) " ")) { skip = 1; next }; marked = 1; print; next }
+    { if (!marked && index(words, " " $0 " ")) { marked = 0; next }; marked = 0; print }
+  ' "$GUARD" > "$GUARD.tmp"
   mv -f "$GUARD.tmp" "$GUARD"
-done
-for w in $guard_add; do echo "$w" >> "$GUARD"; done
+fi
+for p in $auto_add; do printf '# auto:%s\n%s\n' "$p" "$(guard_word "$p")" >> "$GUARD"; done
+for w in $extra_add; do echo "$w" >> "$GUARD"; done
 
 if [ ! -f "$rules" ]; then
   printf '# em rules\n\nFree-form rules em follows. Edit freely, or ask em to.\n\n## Extra sweep sources\n\n## Project rules\n' > "$rules"
