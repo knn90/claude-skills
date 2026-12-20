@@ -7,6 +7,7 @@ usage: setup.sh [--defaults]
 
 Configures the em skill on this machine. Re-run any time; current values are the defaults.
 --defaults  answer every prompt with its default (pre-set any value through the env vars below)
+At a prompt, a blank answer keeps the saved value and - clears it.
 
 Writes config, rules.md, guard-patterns to $EM_CONFIG_DIR (default ~/.config/em), and creates the wiki.
 
@@ -15,7 +16,7 @@ Writes config, rules.md, guard-patterns to $EM_CONFIG_DIR (default ~/.config/em)
   EM_WIKI_MODE      repo = wiki is its own git repo; folder = wiki is a folder inside an existing repo
   EM_WIKI           wiki path
   EM_WIKI_REMOTE    git remote of the wiki (owner/repo or URL); cloned when the wiki path is empty.
-                    blank = local-only wiki
+                    blank = local-only wiki; an existing origin is offered for removal
   EM_LOCAL_DIR      git-ignored dir inside the wiki for local-only notes
   EM_GH_DEFAULT     gh account for repos whose remote names no logged-in account
   EM_PROJECT_GLOBS  project folders inside a repo, globs relative to the workspace ("apps/* libs/*");
@@ -51,7 +52,8 @@ load_config() {
 
 ask() {
   local var="$1" prompt="$2" def="${3:-}" ans=""
-  if [ "$DEFAULTS" = 0 ]; then read -r -p "$prompt${def:+ [$def]}: " ans; fi
+  if [ "$DEFAULTS" = 0 ]; then read -r -p "$prompt${def:+ [$def] (- to clear)}: " ans; fi
+  [ "$ans" = - ] && { printf -v "$var" '%s' ""; return; }
   printf -v "$var" '%s' "${ans:-$def}"
 }
 confirm() {
@@ -123,6 +125,7 @@ ask EM_WIKI "Wiki path" "${EM_WIKI:-$EM_WORKSPACE/em-wiki}"
 EM_WIKI="${EM_WIKI/#\~/$HOME}"
 EM_WIKI_REMOTE="${EM_WIKI_REMOTE:-}"
 [ "$EM_WIKI_MODE" = repo ] && ask EM_WIKI_REMOTE "Wiki git remote to clone (owner/repo or URL; blank = local only)" "$EM_WIKI_REMOTE"
+case "$EM_WIKI_REMOTE" in local|none) EM_WIKI_REMOTE="" ;; esac
 
 is_empty_dir() { [ -z "$(ls -A "$1" 2>/dev/null | grep -vx .git)" ]; }
 if [ "$EM_WIKI_MODE" = repo ] && [ -n "$EM_WIKI_REMOTE" ] && [ ! -d "$EM_WIKI/.git" ] && is_empty_dir "$EM_WIKI"; then
@@ -203,6 +206,14 @@ if [ "$EM_WIKI_MODE" = repo ]; then
   if [ -n "$EM_WIKI_REMOTE" ] && ! git -C "$root" remote get-url origin >/dev/null 2>&1; then
     case "$EM_WIKI_REMOTE" in *:*|/*|.*) url="$EM_WIKI_REMOTE" ;; *) url="git@github.com:$EM_WIKI_REMOTE.git" ;; esac
     git -C "$root" remote add origin "$url"
+  fi
+  if [ -z "$EM_WIKI_REMOTE" ] && origin="$(git -C "$root" remote get-url origin 2>/dev/null)"; then
+    if confirm "Wiki is local only but still has remote origin ($origin). Remove it?"; then
+      git -C "$root" remote remove origin
+      echo "Removed wiki remote origin ($origin)"
+    else
+      echo "Wiki still has remote origin ($origin); to detach: git -C \"$root\" remote remove origin" >&2
+    fi
   fi
   if [ "$new_wiki" = 1 ]; then
     { git -C "$root" add -A && git -C "$root" commit -qm "init: em wiki"; } || die "initial wiki commit failed"
