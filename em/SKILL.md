@@ -35,7 +35,7 @@ A **project** is a git repo in `<workspace>`, or a folder matching `EM_PROJECT_G
 
 ## Setup
 
-Offer two routes: the user runs `bash ${CLAUDE_SKILL_DIR}/setup.sh` in a terminal and answers its prompts, or you interview them in chat, one question per variable in `setup.sh --help` (current values as defaults), then run it as `EM_...=... bash ${CLAUDE_SKILL_DIR}/setup.sh --defaults`. Done when the script prints "guard self-test passed".
+Offer two routes: the user runs `bash ${CLAUDE_SKILL_DIR}/setup.sh` in a terminal and answers its prompts, or you interview them in chat, one question per variable in `setup.sh --help` that applies here (current values as defaults), then run it as `EM_...=... bash ${CLAUDE_SKILL_DIR}/setup.sh --defaults`. Done when the script prints "guard self-test passed".
 
 ## Plan
 

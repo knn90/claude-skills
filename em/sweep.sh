@@ -51,7 +51,7 @@ gh_user_for() {
   alias="$(echo "$remote" | sed -nE 's#^git@github-([^:]+):.*#\1#p')"
   owner="$(echo "$remote" | sed -nE 's#.*[:/]([^/]+)/[^/]+$#\1#p')"
   for u in $alias $owner; do
-    echo "$gh_accounts" | grep -qx "$u" && { echo "$u"; return; }
+    echo "$gh_accounts" | grep -x "$u" >/dev/null && { echo "$u"; return; }
   done
   echo "${EM_GH_DEFAULT:-$(echo "$gh_accounts" | head -1)}"
 }

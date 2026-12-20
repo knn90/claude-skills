@@ -17,9 +17,11 @@ The review shows old → new for changed values and marks values that came from 
 
 Writes rules.md, guard-patterns to $EM_CONFIG_DIR (default ~/.config/em), creates the wiki, tests its guard
 hook, and writes config there last: a run that stops before that leaves em not set up; re-run to finish.
-If git has no user.name/email, asks for them and sets them in the wiki repo only (EM_GIT_NAME, EM_GIT_EMAIL).
+EM_SKILL_DIR (not a setup answer): where the wiki's guard hook looks for guard.sh at commit time, default
+~/.claude/skills/em; set it to run the hook from a checkout (the tests do). Not CLAUDE_SKILL_DIR, which
+Claude Code sets for SKILL.md.
 
-== You ==
+== You ==  Who EM works for and where your code lives
   EM_NAME           Your name (EM uses it in plans and notes)
   EM_WORKSPACE      Workspace folder: the one that holds all your git repos
 
@@ -29,8 +31,10 @@ If git has no user.name/email, asks for them and sets them in the wiki repo only
                     ~ and $HOME expand; a relative path is taken inside the workspace. Must be empty
                     (a .git without commits counts as empty) or an em wiki. A repo wiki inside another
                     repo is added to that repo's .git/info/exclude.
-                    Changed on re-run: the old wiki stays where it is (sweeps skip it); in repo mode the
-                    new path gets a clone of EM_WIKI_REMOTE, or without one a git clone of the old wiki.
+                    Changed on re-run: the old wiki stays where it is (sweeps skip it). In repo mode an empty
+                    new path gets a clone of EM_WIKI_REMOTE; without one, a git clone of the old wiki if it was
+                    a repo-mode wiki with commits (if that copy fails, the wizard asks whether to start a fresh
+                    wiki or cancel; --defaults cancels); otherwise a fresh wiki.
                     The old wiki's git-ignored local folder is copied into the new one (old left as is;
                     files already in the target are kept, not overwritten). A repo ↔ folder switch on an existing
                     wiki is refused with the manual steps.
@@ -45,19 +49,25 @@ If git has no user.name/email, asks for them and sets them in the wiki repo only
                     (letters, digits, . _ -; not starting with .). Renamed on an existing wiki: the wizard
                     offers to move the folder and update .gitignore, CLAUDE.md, index.md; no keeps the old name
                     (--defaults moves).
+  EM_GIT_NAME       Git name for wiki commits (git has none; saved in the wiki repo only)
+                    Asked only when git has no user.name; default EM_NAME. Not saved in config.
+  EM_GIT_EMAIL      Git email for wiki commits (git has none; saved in the wiki repo only)
+                    Asked only when git has no user.email; then --defaults needs it. Not saved in config.
 
 == Projects ==  EM sweeps every git repo in the workspace; each repo is one project unless you say otherwise
   EM_GH_DEFAULT     gh account to use when a repo's owner isn't one of your logged-in accounts
                     (must be one of them; optional only when gh has no logged-in accounts)
   EM_PROJECT_GLOBS  optional. Does any repo hold several projects? Give their folders as globs (e.g. home/apps/*).
                     Leave empty if each repo is one project
-  EM_IGNORE         optional. Projects EM should never touch (ids from `sweep.sh --list`; Learn/ covers everything under Learn)
+  EM_IGNORE         optional. Projects EM should never touch (ids from the list; Learn/ covers everything under Learn)
+                    The list: projects the wizard shows before this step (same as `sweep.sh --list`).
 
 == Privacy ==  What must never leave this machine
   EM_LOCAL_ONLY     optional. Private projects (e.g. employer work): EM tracks them, but their notes stay in
-                    <EM_LOCAL_DIR>/ and are never pushed. Each one's folder name goes to guard-patterns under a
-                    "# auto:<id>" line and leaves when the project stops being private; hand-written lines
-                    are never touched. Newly private: review counts shared pages that mention it.
+                    <EM_LOCAL_DIR>/ and are never pushed. The last part of each one's id (home/apps/acme → acme)
+                    goes to guard-patterns under a "# auto:<id>" line and leaves when the project stops being
+                    private; hand-written lines are never touched. Newly private: review counts shared pages
+                    that mention it.
   EM_GUARD_EXTRA    optional. Words that must never be pushed in the wiki, e.g. ticket prefixes or company names
                     (regex, space-separated). Private project names are added automatically.
                     Refused: under 4 characters, matching empty text, or matching the wiki template.
@@ -374,7 +384,7 @@ subdirs() { find "$1" -mindepth 1 -maxdepth 1 -type d -not -name '.*' -not -name
 projectish() {
   local d
   while read -r d; do
-    ls "$d" 2>/dev/null | grep -qiE '^(readme\.md|claude\.md|agents\.md|package\.json|pubspec\.yaml|package\.swift|cargo\.toml|go\.mod|pyproject\.toml|build\.gradle(\.kts)?|.*\.xcodeproj)$' && echo "$d"
+    ls "$d" 2>/dev/null | grep -iE '^(readme\.md|claude\.md|agents\.md|package\.json|pubspec\.yaml|package\.swift|cargo\.toml|go\.mod|pyproject\.toml|build\.gradle(\.kts)?|.*\.xcodeproj)$' >/dev/null && echo "$d"
   done
 }
 glob_hints() {
@@ -424,10 +434,18 @@ if [ "$EM_WIKI_MODE" = repo ]; then
   if [ ! -d "$TMP/wiki" ] && [ -z "$EM_WIKI_REMOTE" ] && needs_clone && [ -n "$old_wiki" ] && [ "$old_wiki" != "$EM_WIKI" ] \
     && [ "${saved_EM_WIKI_MODE:-repo}" = repo ] && is_wiki "$old_wiki" && git -C "$old_wiki" rev-parse -q --verify HEAD >/dev/null 2>&1; then
     echo "  copying $old_wiki with its history ..."
-    git clone -q "$old_wiki" "$TMP/wiki" || die "could not copy $old_wiki"
-    old_origin="$(git -C "$old_wiki" remote get-url origin 2>/dev/null || true)"
-    if [ -n "$old_origin" ]; then git -C "$TMP/wiki" remote set-url origin "$old_origin"; else git -C "$TMP/wiki" remote remove origin; fi
-    copy_from="$old_wiki"
+    if git clone -q "$old_wiki" "$TMP/wiki"; then
+      old_origin="$(git -C "$old_wiki" remote get-url origin 2>/dev/null || true)"
+      if [ -n "$old_origin" ]; then git -C "$TMP/wiki" remote set-url origin "$old_origin"; else git -C "$TMP/wiki" remote remove origin; fi
+      copy_from="$old_wiki"
+    else
+      rm -rf "$TMP/wiki"
+      echo "  could not copy $old_wiki (see above)" >&2
+      if ! confirm "Start a fresh wiki at $EM_WIKI instead? (no cancels, nothing written)"; then
+        echo "setup: cancelled, nothing written; fix the copy error above or pick another wiki path, then re-run" >&2
+        exit 1
+      fi
+    fi
   fi
   if [ -d "$TMP/wiki" ]; then src="$TMP/wiki"; fi
   if [ -e "$src/.git" ]; then origin="$(git -C "$src" remote get-url origin 2>/dev/null || true)"; fi
@@ -615,6 +633,11 @@ if [ "$new_wiki" = 1 ]; then echo "  - create the wiki at $EM_WIKI"; else echo "
 if [ "$EM_WIKI_MODE" = repo ]; then
   [ -e "$src/.git" ] || echo "  - make $EM_WIKI a git repo"
   [ -n "$outer" ] && echo "  - add $outer_line to $outer_exclude (the wiki repo sits inside the repo $outer)"
+  if [ "$new_wiki" = 1 ] || [ ! -x "$src/.githooks/pre-commit" ]; then
+    echo "  - install the em guard hook $EM_WIKI/.githooks/pre-commit and set core.hooksPath .githooks"
+  elif [ "$(git -C "$src" config core.hooksPath 2>/dev/null || true)" != .githooks ]; then
+    echo "  - set core.hooksPath .githooks in $EM_WIKI (turns on its em guard hook)"
+  fi
   [ -n "$EM_WIKI_REMOTE" ] && [ -z "$origin" ] && echo "  - add remote origin $(remote_url "$EM_WIKI_REMOTE")"
   [ "$origin_switch" = 1 ] && echo "  - switch remote origin $origin → $(remote_url "$EM_WIKI_REMOTE")"
   [ "$remove_origin" = 1 ] && echo "  - remove remote origin ($origin)"

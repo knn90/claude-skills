@@ -202,6 +202,7 @@ case_q19() {
   check "failed self-test leaves no probe" test ! -e "$WS/em-wiki/.em-guard-selftest.md"
   chmod -x "$WS/em-wiki/.githooks/pre-commit"
   D
+  check "review lists the hook repair" out_has "install the em guard hook $WS/em-wiki/.githooks/pre-commit"
   check "non-executable hook is repaired" test -x "$WS/em-wiki/.githooks/pre-commit"
   check "self-test passes after repair" out_has "guard self-test passed"
   unbase
@@ -302,6 +303,8 @@ case_q3() {
   remote_wiki wiki; remote_wiki other
   EM_WIKI_REMOTE=me/wiki D
   check "first run clones the remote" test "$(g "$WS/em-wiki" remote get-url origin)" = https://github.com/me/wiki.git
+  check "cloned wiki: review lists turning on its hook" out_has "set core.hooksPath .githooks in $WS/em-wiki"
+  check "cloned wiki: hook turned on" test "$(g "$WS/em-wiki" config core.hooksPath)" = .githooks
   T "GitHub repo=me/other" "Apply=n"
   check "review shows origin A → B" out_has "switch remote origin https://github.com/me/wiki.git → https://github.com/me/other.git"
   check "declined: origin unchanged" test "$(g "$WS/em-wiki" remote get-url origin)" = https://github.com/me/wiki.git
@@ -348,7 +351,7 @@ case_q16() {
 
 list() { EM_CONFIG="$EM_CONFIG_DIR/config" bash "$SKILL/sweep.sh" --list 2>&1; }
 claude_md_uses() { grep -qF "\`$2/" "$1/CLAUDE.md" && ! grep -qF "\`$3/" "$1/CLAUDE.md"; }
-not_listed() { ! list | grep -qx "$1"; }
+not_listed() { ! list | grep -x "$1" >/dev/null; }
 
 case_q4() {
   new_case q4; base
@@ -397,6 +400,26 @@ case_q4() {
   check "conflicting target files warned in review" out_has "files of $WS/wiki-d/work/ already exist in $E/local/; those are kept"
   check "existing target file not overwritten" test "$(cat "$E/local/raw/same.md")" = mine
   check "non-conflicting files still copied" test -f "$E/local/days/d.md"
+  unbase
+  new_case q4-copyfail; base
+  D
+  A="$WS/em-wiki"
+  echo note > "$A/local/raw/n.md"
+  mkdir -p "$C/bin"
+  printf '#!/bin/sh\n[ "$1 $3" = "clone %s" ] && { echo "fatal: simulated copy failure" >&2; exit 128; }\nexec /usr/bin/git "$@"\n' "$A" > "$C/bin/git"
+  chmod +x "$C/bin/git"
+  PATH="$C/bin:$PATH" EM_WIKI="$WS/wiki-f" D
+  check "copy fails, --defaults: cancels without dying" bash -c "[ $rc = 1 ] && grep -qF 'cancelled, nothing written' '$OUT'"
+  check "copy fails: error reported" out_has "could not copy $A"
+  check "copy fails, --defaults: config unchanged" test "$(cfg EM_WIKI)" = "$A"
+  check "copy fails, --defaults: new path not created" test ! -e "$WS/wiki-f"
+  PATH="$C/bin:$PATH" EM_WIKI="$WS/wiki-f" T "fresh wiki at=y" "Apply=y"
+  check "copy fails, interactive: asked fresh or cancel" out_has "Start a fresh wiki at $WS/wiki-f instead?"
+  check "copy fails, choose fresh: applies" rc_is 0
+  check "copy fails, choose fresh: review leaves old wiki in place" out_has "leave the old wiki at $A in place"
+  check "copy fails, choose fresh: new wiki created" bash -c "[ -f '$WS/wiki-f/CLAUDE.md' ] && [ \"\$(git -C '$WS/wiki-f' log -1 --format=%s)\" = 'init: em wiki' ]"
+  check "copy fails, choose fresh: local notes still copied" test -f "$WS/wiki-f/local/raw/n.md"
+  check "copy fails, choose fresh: config points at new wiki" test "$(cfg EM_WIKI)" = "$WS/wiki-f"
   unbase
 }
 
@@ -534,8 +557,6 @@ case_q25() {
   unbase
 }
 
-review_line() { sed -n '/^== Review ==/,/^Will:/p' "$OUT" | grep -E "^  $1 "; }
-
 case_q20() {
   new_case q20; base
   D
@@ -580,6 +601,7 @@ case_basics() {
   new_case basics; base
   EM_PROJECT_GLOBS="home/apps/*" EM_LOCAL_ONLY=home/apps/acme-portal EM_GUARD_EXTRA="ACME-[0-9]" D
   check "fresh repo-mode run applies" out_has "guard self-test passed"
+  check "repo mode: review lists the hook install" out_has "install the em guard hook $WS/em-wiki/.githooks/pre-commit and set core.hooksPath .githooks"
   local cfg_before guard_before head
   cfg_before="$(cat "$EM_CONFIG_DIR/config")"; guard_before="$(cat "$EM_CONFIG_DIR/guard-patterns")"; head="$(g "$WS/em-wiki" rev-parse HEAD)"
   unbase
@@ -588,6 +610,7 @@ case_basics() {
   check "re-run: guard-patterns identical" test "$(cat "$EM_CONFIG_DIR/guard-patterns")" = "$guard_before"
   check "re-run: no new wiki commit" test "$(g "$WS/em-wiki" rev-parse HEAD)" = "$head"
   check "re-run: review has no changes" bash -c "! grep -q '→' '$OUT'"
+  check "re-run: review lists no hook install" out_lacks "core.hooksPath"
   check "sweep lists glob projects" bash -c "EM_CONFIG='$EM_CONFIG_DIR/config' bash '$SKILL/sweep.sh' --list | grep -qx home/apps/shop"
   new_case basics-folder; base
   EM_WIKI_MODE=folder EM_WIKI="$WS/home/notes" T "Commit the new wiki=y" "Apply=y"
