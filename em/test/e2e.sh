@@ -63,7 +63,7 @@ meta_before="$(git_meta)"
 heads_before="$(g "$HOME_REPO" rev-parse HEAD; g "$BLOG" rev-parse HEAD)"
 
 EM_NAME=Tester EM_WORKSPACE="$WS" EM_WIKI="$WS/em-wiki" EM_WIKI_REMOTE="$REMOTE" EM_LOCAL_DIR=local \
-  EM_GH_DEFAULT="" EM_PROJECT_GLOBS="home/apps/*" EM_IGNORE="home/apps/secret-lab" \
+  EM_GH_DEFAULT="" EM_TRACK="$WS $WS/home/apps/*" EM_IGNORE="home/apps/secret-lab" \
   EM_LOCAL_ONLY="home/apps/acme-portal" EM_GUARD_EXTRA="ACME-[0-9]" EM_GIT_NAME=e2e EM_GIT_EMAIL=e2e@example.com \
   bash "$EM_SKILL_DIR/setup.sh" --defaults > "$LOG/setup.txt" 2>&1 || { cat "$LOG/setup.txt"; exit 1; }
 WIKI="$WS/em-wiki"

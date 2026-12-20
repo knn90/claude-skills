@@ -278,8 +278,8 @@ pause
 
 stage "Configure em"
 say "Answers go to ${EM_CONFIG_DIR:-~/.config/em}; nothing machine-specific enters the repo."
-note "Workspace = the folder holding your projects: a folder of repos, or a home repo."
-note "For a home repo, give project folders as globs, e.g. apps/* libs/*."
+note "Session folder = where em sessions start; the wiki and tracked folders live inside it."
+note "Folders to track: paths or globs; each git repo under them is a project. Home repo apps: e.g. ~/Workspace/Home/apps/*."
 note "Wiki remote: your private wiki repo (e.g. knn90/em-wiki); setup clones it. Blank = local only."
 pause "Press Enter to start setup"
 if (cd "$HOME" && bash "$EM/setup.sh"); then
@@ -320,7 +320,7 @@ fi
 pause
 
 finish
-say "Start em the first time with:  cd \"${EM_WORKSPACE:-<workspace>}\" && claude -n em   then type /em"
+say "Start em the first time with:  cd \"${EM_WORKSPACE:-<session folder>}\" && claude -n em   then type /em"
 say "After that, just:              em"
 printf '\n'
 }

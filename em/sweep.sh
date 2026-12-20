@@ -4,10 +4,17 @@ set -uo pipefail
 CONFIG="${EM_CONFIG:-${EM_CONFIG_DIR:-$HOME/.config/em}/config}"
 [ -f "$CONFIG" ] || { echo "sweep.sh: $CONFIG missing; run setup.sh" >&2; exit 2; }
 . "$CONFIG"
-ROOT="${EM_WORKSPACE%/}"
+ROOT="$(cd "$EM_WORKSPACE" 2>/dev/null && pwd -P || echo "${EM_WORKSPACE%/}")"
+if [ -z "${EM_TRACK+x}" ]; then
+  set -f
+  EM_TRACK="$ROOT"
+  for g in ${EM_PROJECT_GLOBS:-}; do EM_TRACK="$EM_TRACK $ROOT/$g"; done
+  set +f
+fi
 WIKI_PHYS="$(cd "$EM_WIKI" 2>/dev/null && pwd -P || echo "$EM_WIKI")"
 MODE="${1:-sweep}"
 case "$MODE" in sweep|--list) ;; *) echo "usage: sweep.sh [--list]" >&2; exit 2 ;; esac
+TAB="$(printf '\t')"
 
 in_list() {
   local x="$1" item; shift
@@ -19,30 +26,37 @@ in_list() {
 }
 ignored() { in_list "$1" ${EM_IGNORE:-}; }
 is_wiki() { grep -qs '^# EM wiki schema' "$1/CLAUDE.md"; }
+in_wiki() { case "$1/" in "$WIKI_PHYS"/*) return 0 ;; esac; is_wiki "$1"; }
 id_of() { [ "$1" = "$ROOT" ] && basename "$ROOT" || echo "${1#$ROOT/}"; }
+linked() { [ -f "$1/.git" ] && grep -qsE '/(worktrees|modules)/' "$1/.git"; }
+submodule() { [ -f "$1/.git" ] && grep -qs '/modules/' "$1/.git"; }
 
-repos() {
-  find "$ROOT" -maxdepth 4 -name .git \( -type d -o -type f \) -not -path '*/node_modules/*' 2>/dev/null \
-    | sed 's#/\.git$##' | sort | while read -r r; do
-      [ "$(cd "$r" && pwd -P)" = "$WIKI_PHYS" ] && continue
-      is_wiki "$r" && continue
-      echo "$r"
-    done
+git_dirs() {
+  find "$1" -mindepth "$2" -maxdepth "$3" \( -name node_modules -o -name build -o -name dist \) -prune \
+    -o -name .git \( -type d -o -type f \) -prune -print 2>/dev/null | sed 's#/\.git$##'
 }
 
-projects_in() {
-  local repo="$1" top g d
-  top="$(git -C "$repo" rev-parse --show-toplevel)"
-  for g in ${EM_PROJECT_GLOBS:-}; do
-    for d in "$ROOT"/$g; do
-      [ -d "$d" ] || continue
-      case "$d/" in "$repo"/?*) ;; *) continue ;; esac
-      [ "$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)" = "$top" ] || continue
-      [ "$(cd "$d" && pwd -P)" = "$WIKI_PHYS" ] && continue
-      is_wiki "$d" && continue
-      echo "$d"
+discover() {
+  local e m top
+  for e in $EM_TRACK; do
+    [ -d "$e" ] || continue
+    m="$(cd "$e" && pwd -P)"
+    top="$(git -C "$m" rev-parse --show-toplevel 2>/dev/null || true)"
+    if [ -n "$top" ] && [ "$top" != "$m" ] && ! linked "$top" && ! in_wiki "$top" && ! in_wiki "$m"; then
+      printf 'F\t%s\t%s\n' "$top" "$m"
+    fi
+    git_dirs "$m" 1 4 | while read -r r; do
+      linked "$r" || in_wiki "$r" || printf 'R\t%s\n' "$r"
     done
   done | sort -u
+}
+
+dirty() {
+  local repo="$1" d spec=("$2")
+  while read -r d; do
+    submodule "$d" || spec+=(":(exclude)${d#$repo/}")
+  done < <(git_dirs "$repo" 2 5)
+  git -C "$repo" status --porcelain -- "${spec[@]}" | wc -l | tr -d ' '
 }
 
 gh_accounts="$(gh auth status 2>/dev/null | sed -nE 's/.*account ([^ ]+).*/\1/p')"
@@ -99,7 +113,7 @@ sweep_single() {
   local repo="$1"
   echo; echo "## $(id_of "$repo")"
   repo_state "$repo"
-  echo "uncommitted files (working tree on current branch): $(git -C "$repo" status --porcelain | wc -l | tr -d ' ')"
+  echo "uncommitted files (working tree on current branch): $(dirty "$repo" .)"
   echo "### local branches (empty upstream or ahead = unpushed)"
   git -C "$repo" for-each-ref --sort=-committerdate --count=8 \
     --format='- %(refname:short) (%(committerdate:short)) upstream=%(upstream:short) %(upstream:track)' refs/heads
@@ -128,7 +142,7 @@ sweep_multi() {
     ignored "$(id_of "$p")" && continue
     rel="${p#$repo/}"
     echo; echo "## $(id_of "$p")"
-    echo "uncommitted files (working tree on current branch): $(git -C "$repo" status --porcelain -- "$rel" | wc -l | tr -d ' ')"
+    echo "uncommitted files (working tree on current branch): $(dirty "$repo" "$rel")"
     echo "### local branches touching it (vs ${base:-?})"
     git -C "$repo" for-each-ref --sort=-committerdate --count=20 --format='%(refname:short)' refs/heads | while read -r br; do
       [ -n "$base" ] && [ "$br" != "${base#origin/}" ] || continue
@@ -143,20 +157,23 @@ sweep_multi() {
   done <<< "$projects"
 }
 
-[ -d "$ROOT" ] || { echo "sweep.sh: workspace $ROOT does not exist; fix EM_WORKSPACE (setup.sh)" >&2; exit 2; }
+[ -d "$ROOT" ] || { echo "sweep.sh: session folder $ROOT does not exist; fix EM_WORKSPACE (setup.sh)" >&2; exit 2; }
 [ "$MODE" = sweep ] && echo "# EM sweep — $ROOT, $(date '+%a %Y-%m-%d %H:%M')"
-out="$(repos | while read -r repo; do
+found="$(discover)"
+holders="$( { sed -n "s/^R$TAB//p" <<< "$found"; sed -n "s/^F$TAB\([^$TAB]*\)$TAB.*/\1/p" <<< "$found"; } | sort -u)"
+out="$(while read -r repo; do
+  [ -n "$repo" ] || continue
   ignored "$(id_of "$repo")" && continue
-  projects="$(projects_in "$repo")"
+  projects="$(awk -F'\t' -v h="$repo" '$1 == "F" && $2 == h { print $3 }' <<< "$found")"
   if [ "$MODE" = --list ]; then
     if [ -n "$projects" ]; then
-      while read -r p; do echo "$(id_of "$p")"; done <<< "$projects"
+      while read -r p; do ignored "$(id_of "$p")" || id_of "$p"; done <<< "$projects"
     else
       id_of "$repo"
     fi
     continue
   fi
   if [ -n "$projects" ]; then sweep_multi "$repo" "$projects"; else sweep_single "$repo"; fi
-done)"
-[ -n "$out" ] || { echo "sweep.sh: no projects found under $ROOT; check EM_WORKSPACE and EM_IGNORE in $CONFIG" >&2; exit 1; }
+done <<< "$holders")"
+[ -n "$out" ] || { echo "sweep.sh: no projects found in EM_TRACK ($EM_TRACK); check EM_TRACK and EM_IGNORE in $CONFIG" >&2; exit 1; }
 printf '%s\n' "$out"
