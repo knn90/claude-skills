@@ -591,7 +591,8 @@ echo
 echo "Will:"
 if [ -n "$copy_from" ]; then
   echo "  - copy the wiki $copy_from → $EM_WIKI with its history (git clone); $copy_from stays as it is"
-  [ -d "$copy_from/$EM_LOCAL_DIR" ] && echo "    its git-ignored $EM_LOCAL_DIR/ is not copied; to bring it: cp -R \"$copy_from/$EM_LOCAL_DIR/.\" \"$EM_WIKI/$EM_LOCAL_DIR/\""
+  old_local="${wiki_local:-$EM_LOCAL_DIR}"
+  [ -d "$copy_from/$old_local" ] && echo "    its git-ignored $old_local/ is not copied; to bring it: cp -R \"$copy_from/$old_local/.\" \"$EM_WIKI/$EM_LOCAL_DIR/\""
 elif [ -d "$TMP/wiki" ]; then
   echo "  - clone $EM_WIKI_REMOTE into $EM_WIKI"
 fi

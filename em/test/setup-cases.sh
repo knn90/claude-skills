@@ -555,7 +555,29 @@ case_q22() {
   unbase
 }
 
-ALL="q2 q3 q4 q5 q6 q7 q8 q12 q13 q20 q21 q22 q23 q25 q10 q16 q9 q11 q14 q15 q17 q18 q19 q24 q26"
+case_basics() {
+  new_case basics; base
+  EM_PROJECT_GLOBS="home/apps/*" EM_LOCAL_ONLY=home/apps/acme-portal EM_GUARD_EXTRA="ACME-[0-9]" D
+  check "fresh repo-mode run applies" out_has "guard self-test passed"
+  local cfg_before guard_before head
+  cfg_before="$(cat "$EM_CONFIG_DIR/config")"; guard_before="$(cat "$EM_CONFIG_DIR/guard-patterns")"; head="$(g "$WS/em-wiki" rev-parse HEAD)"
+  unbase
+  D
+  check "re-run with no changes: config identical" test "$(cat "$EM_CONFIG_DIR/config")" = "$cfg_before"
+  check "re-run: guard-patterns identical" test "$(cat "$EM_CONFIG_DIR/guard-patterns")" = "$guard_before"
+  check "re-run: no new wiki commit" test "$(g "$WS/em-wiki" rev-parse HEAD)" = "$head"
+  check "re-run: review has no changes" bash -c "! grep -q '→' '$OUT'"
+  check "sweep lists glob projects" bash -c "EM_CONFIG='$EM_CONFIG_DIR/config' bash '$SKILL/sweep.sh' --list | grep -qx home/apps/shop"
+  new_case basics-folder; base
+  EM_WIKI_MODE=folder EM_WIKI="$WS/home/notes" T "Commit the new wiki=y" "Apply=y"
+  check "folder mode applies" out_has "guard self-test passed"
+  check "folder mode commits wiki folder when asked" test "$(g "$WS/home" log -1 --format=%s)" = "init: em wiki"
+  check "folder mode host hook has em guard" grep -q em-guard "$WS/home/.git/hooks/pre-commit"
+  check "folder mode local dir ignored" bash -c "[ -z \"\$(git -C '$WS/home' status --porcelain)\" ]"
+  unbase
+}
+
+ALL="basics q2 q3 q4 q5 q6 q7 q8 q12 q13 q20 q21 q22 q23 q25 q10 q16 q9 q11 q14 q15 q17 q18 q19 q24 q26"
 for c in ${CASES:-$ALL}; do "case_$c"; done
 
 echo
