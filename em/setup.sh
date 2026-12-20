@@ -8,11 +8,14 @@ usage: setup.sh [--defaults]
 
 Configures the em skill on this machine. Re-run any time; each prompt offers the current value.
 Asks everything first, shows a review, and writes nothing until you answer y to "Apply?".
+Needs a terminal, unless:
 --defaults  take the current value at every prompt and apply without asking
             (pre-set any value through the env vars below)
 Answers: blank keeps the current value. - clears it, on optional steps only (also as an env value: EM_IGNORE=-).
 
-Writes config, rules.md, guard-patterns to $EM_CONFIG_DIR (default ~/.config/em), and creates the wiki.
+Writes rules.md, guard-patterns to $EM_CONFIG_DIR (default ~/.config/em), creates the wiki, tests its guard
+hook, and writes config there last: a run that stops before that leaves em not set up; re-run to finish.
+If git has no user.name/email, asks for them and sets them in the wiki repo only (EM_GIT_NAME, EM_GIT_EMAIL).
 
 == You ==
   EM_NAME           Your name (EM uses it in plans and notes)
@@ -49,6 +52,7 @@ case "${1:-}" in
   "") ;;
   *) usage >&2; exit 2 ;;
 esac
+if [ "$DEFAULTS" = 0 ] && [ ! -t 0 ]; then echo "setup: no terminal; use --defaults (pre-set answers through env vars, see --help)" >&2; exit 2; fi
 
 SKILL="$(cd "$(dirname "$0")" && pwd)"
 DIR="${EM_CONFIG_DIR:-$HOME/.config/em}"
@@ -58,13 +62,30 @@ VARS="EM_NAME EM_WORKSPACE EM_WIKI_MODE EM_WIKI EM_WIKI_REMOTE EM_LOCAL_DIR EM_G
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/em-setup.XXXXXX")"
 applying=0
+probe=""
+probe_root=""
+drop_probe() {
+  [ -n "$probe" ] || return 0
+  git -C "$probe_root" reset -q -- "$probe" 2>/dev/null || true
+  rm -f "$probe"
+  probe=""
+}
+on_exit() {
+  local rc=$?
+  drop_probe
+  rm -rf "$TMP"
+  if [ "$applying" = 1 ] && [ "$rc" != 0 ] && [ "$rc" != 130 ]; then
+    echo "setup: apply stopped before the config was saved; em is not set up yet. Fix the error above and re-run." >&2
+  fi
+}
 on_signal() {
   echo >&2
-  if [ "$applying" = 1 ]; then echo "setup: interrupted while applying; re-run to finish" >&2
+  if [ "$applying" = 1 ]; then echo "setup: interrupted while applying; the config was not saved, so em is not set up yet. Re-run to finish." >&2
   else echo "setup: cancelled, nothing written" >&2; fi
+  applying=0
   exit 130
 }
-trap 'rm -rf "$TMP"' EXIT
+trap on_exit EXIT
 trap on_signal INT TERM
 
 die() { echo "setup: $*" >&2; exit 1; }
@@ -267,6 +288,18 @@ else
   root="$EM_WIKI"
 fi
 
+check_email() { case "$val" in *@*) ;; *) complain "not an email address" ;; esac; }
+id_dir="$TMP"
+if [ "$EM_WIKI_MODE" = folder ]; then id_dir="$root"; elif [ -e "$src/.git" ]; then id_dir="$src"; fi
+git_name=""
+git_email=""
+if [ -z "$(git -C "$id_dir" config user.name || true)" ]; then
+  ask git_name req "Git name for wiki commits (git has none; saved in the wiki repo only)" "${EM_GIT_NAME:-$EM_NAME}"
+fi
+if [ -z "$(git -C "$id_dir" config user.email || true)" ]; then
+  ask git_email req "Git email for wiki commits (git has none; saved in the wiki repo only)" "${EM_GIT_EMAIL:-}" check_email
+fi
+
 section "Projects" "EM sweeps every git repo in the workspace; each repo is one project unless you say otherwise."
 accounts="$(gh auth status 2>/dev/null | sed -nE 's/.*account ([^ ]+).*/\1/p' | paste -sd ' ' - || true)"
 if [ -n "$accounts" ]; then gh_kind=req; else gh_kind=opt; fi
@@ -314,6 +347,9 @@ hook="$hooks/pre-commit"
 rules="$DIR/rules.md"
 detach="git -C \"$root\" remote remove origin"
 
+rules_add=""
+for p in $EM_LOCAL_ONLY; do grep -qsxF -- "### $p" "$rules" || rules_add="$rules_add $p"; done
+
 section "Review"
 for v in $VARS; do printf '  %-17s %s\n' "$v" "${!v:-(none)}"; done
 echo
@@ -325,15 +361,18 @@ if [ "$EM_WIKI_MODE" = repo ]; then
   [ -n "$EM_WIKI_REMOTE" ] && [ -z "$origin" ] && echo "  - add remote origin $EM_WIKI_REMOTE"
   [ "$remove_origin" = 1 ] && echo "  - remove remote origin ($origin)"
   [ -z "$EM_WIKI_REMOTE" ] && [ -n "$origin" ] && [ "$remove_origin" = 0 ] && echo "  - keep remote origin ($origin); to detach: $detach"
-  [ "$new_wiki" = 1 ] && echo "  - commit the new wiki"
+  if [ ! -e "$src/.git" ] || ! git -C "$src" rev-parse -q --verify HEAD >/dev/null; then echo "  - commit the wiki (it has no commits yet)"; fi
 else
   grep -qs 'em-guard' "$hook" || echo "  - add the em guard to $hook"
   [ "$commit_folder" = 1 ] && echo "  - commit the new wiki folder to $root"
 fi
-echo "  - write $CONFIG"
+[ -n "$git_name$git_email" ] && echo "  - set git identity${git_name:+ user.name=$git_name}${git_email:+ user.email=$git_email} in $root (repo config only)"
 [ -n "$guard_add" ] && echo "  - add $(echo $guard_add | wc -w | tr -d ' ') guard patterns:$guard_add"
 [ -n "$guard_drop" ] && echo "  - remove guard patterns:$guard_drop"
 [ -f "$rules" ] || echo "  - create $rules"
+[ -n "$rules_add" ] && echo "  - add private projects to $rules:$rules_add"
+echo "  - test that the wiki's pre-commit hook rejects a guarded word"
+echo "  - write $CONFIG (last: until then em is not set up)"
 echo
 
 if [ "$DEFAULTS" = 0 ] && ! confirm "Apply?"; then
@@ -350,10 +389,6 @@ if [ -d "$TMP/wiki" ]; then
   echo "Cloned wiki from $EM_WIKI_REMOTE"
 fi
 
-config_tmp="$(mktemp "$DIR/.config.XXXXXX")"
-write_config "$config_tmp"
-mv -f "$config_tmp" "$CONFIG"
-
 [ -f "$GUARD" ] || echo "# one extended regex per line; wiki commits matching any are rejected" > "$GUARD"
 for w in $guard_drop; do
   grep -vxF -- "$w" "$GUARD" > "$GUARD.tmp" || true
@@ -362,17 +397,9 @@ done
 for w in $guard_add; do echo "$w" >> "$GUARD"; done
 
 if [ ! -f "$rules" ]; then
-  {
-    echo "# em rules"
-    echo
-    echo "Free-form rules em follows. Edit freely, or ask em to."
-    echo
-    echo "## Extra sweep sources"
-    echo
-    echo "## Project rules"
-    for p in $EM_LOCAL_ONLY; do printf '\n### %s\n- local-only (see config)\n' "$p"; done
-  } > "$rules"
+  printf '# em rules\n\nFree-form rules em follows. Edit freely, or ask em to.\n\n## Extra sweep sources\n\n## Project rules\n' > "$rules"
 fi
+for p in $rules_add; do printf '\n### %s\n- local-only (see config)\n' "$p" >> "$rules"; done
 
 if [ "$new_wiki" = 0 ]; then
   echo "Reusing existing wiki at $EM_WIKI"
@@ -386,23 +413,14 @@ mkdir -p "$EM_WIKI/$EM_LOCAL_DIR/raw" "$EM_WIKI/$EM_LOCAL_DIR/days"
 
 if [ "$EM_WIKI_MODE" = repo ]; then
   [ -e "$root/.git" ] || git -C "$root" init -q
+  if [ ! -x "$root/.githooks/pre-commit" ]; then
+    mkdir -p "$root/.githooks"
+    cp "$SKILL/wiki-template/.githooks/pre-commit" "$root/.githooks/pre-commit"
+    chmod +x "$root/.githooks/pre-commit"
+  fi
   git -C "$root" config core.hooksPath .githooks
   git -C "$root" config em.localdir "$EM_LOCAL_DIR"
   git -C "$root" config em.wikidir .
-  if [ -n "$EM_WIKI_REMOTE" ] && [ -z "$origin" ]; then
-    case "$EM_WIKI_REMOTE" in *:*|/*|.*) url="$EM_WIKI_REMOTE" ;; *) url="git@github.com:$EM_WIKI_REMOTE.git" ;; esac
-    git -C "$root" remote add origin "$url"
-  fi
-  if [ "$remove_origin" = 1 ]; then
-    git -C "$root" remote remove origin
-    echo "Removed wiki remote origin ($origin)"
-  elif [ -z "$EM_WIKI_REMOTE" ] && [ -n "$origin" ]; then
-    echo "Wiki still has remote origin ($origin); to detach: $detach" >&2
-  fi
-  if [ "$new_wiki" = 1 ]; then
-    { git -C "$root" add -A && git -C "$root" commit -qm "init: em wiki"; } || die "initial wiki commit failed"
-    echo "Created wiki repo at $root"
-  fi
 else
   rm -rf "$EM_WIKI/.githooks"
   git -C "$root" config em.localdir "$rel/$EM_LOCAL_DIR"
@@ -415,19 +433,50 @@ else
     chmod +x "$hook"
     echo "Added em guard to $hook (an earlier 'exec' in that hook would skip it)"
   fi
-  if [ "$commit_folder" = 1 ]; then
-    git -C "$root" add -- "$rel" && git -C "$root" commit -qm "init: em wiki" -- "$rel"
+fi
+[ -z "$git_name" ] || git -C "$root" config user.name "$git_name"
+[ -z "$git_email" ] || git -C "$root" config user.email "$git_email"
+
+if [ "$EM_WIKI_MODE" = repo ]; then
+  if [ -n "$EM_WIKI_REMOTE" ] && [ -z "$origin" ]; then
+    case "$EM_WIKI_REMOTE" in *:*|/*|.*) url="$EM_WIKI_REMOTE" ;; *) url="git@github.com:$EM_WIKI_REMOTE.git" ;; esac
+    git -C "$root" remote add origin "$url"
   fi
+  if [ "$remove_origin" = 1 ]; then
+    git -C "$root" remote remove origin
+    echo "Removed wiki remote origin ($origin)"
+  elif [ -z "$EM_WIKI_REMOTE" ] && [ -n "$origin" ]; then
+    echo "Wiki still has remote origin ($origin); to detach: $detach" >&2
+  fi
+  if ! git -C "$root" rev-parse -q --verify HEAD >/dev/null; then
+    { git -C "$root" add -A && git -C "$root" commit -qm "init: em wiki"; } || die "wiki commit failed (see above)"
+    echo "Committed the wiki at $root"
+  fi
+elif [ "$commit_folder" = 1 ]; then
+  { git -C "$root" add -- "$rel" && git -C "$root" commit -qm "init: em wiki" -- "$rel"; } || die "wiki folder commit failed (see above)"
 fi
 
+hook_dir="$(git -C "$root" rev-parse --git-path hooks)"
+case "$hook_dir" in /*) ;; *) hook_dir="$root/$hook_dir" ;; esac
+git_hook="$hook_dir/pre-commit"
+[ -x "$git_hook" ] || die "guard self-test failed: $git_hook (the hook git runs) is missing or not executable"
+test_patterns="$TMP/selftest-patterns"
+echo "em-guard-selftest" > "$test_patterns"
+probe_root="$root"
 probe="$EM_WIKI/.em-guard-selftest.md"
 echo "em-guard-selftest" > "$probe"
 git -C "$root" add -f -- "$probe"
-test_patterns="$TMP/selftest-patterns"
-echo "em-guard-selftest" > "$test_patterns"
-if (cd "$root" && EM_GUARD_PATTERNS="$test_patterns" bash "$SKILL/guard.sh" >/dev/null 2>&1); then guard_ok=0; else guard_ok=1; fi
-git -C "$root" reset -q -- "$probe"; rm -f "$probe"
-[ "$guard_ok" = 1 ] || die "guard self-test failed: a staged match was not rejected"
+if hook_out="$(cd "$root" && EM_GUARD_PATTERNS="$test_patterns" "$git_hook" 2>&1)"; then hook_rc=0; else hook_rc=$?; fi
+drop_probe
+if [ "$hook_rc" = 0 ] || ! printf '%s' "$hook_out" | grep -q 'em guard'; then
+  printf '%s\n' "$hook_out" >&2
+  die "guard self-test failed: $git_hook did not reject a staged guarded word"
+fi
+
+config_tmp="$(mktemp "$DIR/.config.XXXXXX")"
+write_config "$config_tmp"
+mv -f "$config_tmp" "$CONFIG"
+applying=0
 
 cat <<EOF
 

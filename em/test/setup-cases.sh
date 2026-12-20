@@ -1,0 +1,228 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+usage() {
+  cat <<'EOF'
+usage: setup-cases.sh [--keep] [case ...]
+
+Runs setup.sh from this checkout against throwaway workspaces, bare remotes and a fake gh,
+one sandbox per case, and checks what it leaves behind. No Claude sessions; takes seconds.
+Cases are named after the setup wizard design decisions (q2 ... q26); default runs all.
+Touches nothing outside the sandbox: HOME, TMPDIR, EM_CONFIG_DIR and git global config are faked.
+Interactive cases need expect (ships with macOS).
+EOF
+}
+
+KEEP=0
+CASES=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --keep) KEEP=1 ;;
+    -h|--help) usage; exit 0 ;;
+    -*) usage >&2; exit 2 ;;
+    *) CASES="$CASES $1" ;;
+  esac
+  shift
+done
+
+SKILL="$(cd "$(dirname "$0")/.." && pwd)"
+for v in $(env | sed -n 's/^\(EM_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done
+BOX="$(mktemp -d "${TMPDIR:-/tmp}/em-setup-cases.XXXXXX")"
+BOX="$(cd "$BOX" && pwd -P)"
+export HOME="$BOX/home" TMPDIR="$BOX/tmp" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$BOX/gitconfig"
+export EM_SKILL_DIR="$SKILL" FAKE_GH_REMOTES="$BOX/gh" FAKE_GH_ACCOUNTS=me FAKE_GH_PROTOCOL=https
+mkdir -p "$HOME" "$TMPDIR" "$BOX/bin" "$BOX/gh/me"
+printf '[user]\n\tname = Case\n\temail = case@example.com\n[init]\n\tdefaultBranch = main\n' > "$GIT_CONFIG_GLOBAL"
+export PATH="$BOX/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+cat > "$BOX/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "auth status")
+    [ -n "$FAKE_GH_ACCOUNTS" ] || { echo "You are not logged into any GitHub hosts." >&2; exit 1; }
+    echo "github.com"
+    for a in $FAKE_GH_ACCOUNTS; do echo "  ✓ Logged in to github.com account $a (keyring)"; done ;;
+  "config get") echo "$FAKE_GH_PROTOCOL" ;;
+  "repo clone")
+    [ -n "$FAKE_GH_ACCOUNTS" ] || { echo "gh: not logged in" >&2; exit 4; }
+    git clone -q "$FAKE_GH_REMOTES/$3.git" "$4" || exit 1
+    if [ "$FAKE_GH_PROTOCOL" = ssh ]; then u="git@github.com:$3.git"; else u="https://github.com/$3.git"; fi
+    git -C "$4" remote set-url origin "$u" ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$BOX/bin/gh"
+
+cat > "$BOX/drive.exp" <<'EOF'
+set timeout 30
+log_user 1
+set pairs {}
+if {$env(ANS) ne ""} {
+  foreach p [split $env(ANS) "\x1f"] {
+    set i [string first "=" $p]
+    lappend pairs [list [string range $p 0 [expr {$i - 1}]] [string range $p [expr {$i + 1}] end]]
+  }
+}
+set n 0
+spawn -noecho bash $env(SETUP)
+while 1 {
+  expect {
+    -re {([^\r\n]*): $} {
+      set line $expect_out(1,string)
+      incr n
+      if {$n > 60} { puts "\nDRIVER: too many prompts"; exit 96 }
+      set ans ""
+      set k 0
+      foreach pr $pairs {
+        if {[string first [lindex $pr 0] $line] >= 0} {
+          set ans [lindex $pr 1]
+          set pairs [lreplace $pairs $k $k]
+          break
+        }
+        incr k
+      }
+      if {$ans eq "^C"} { send "\003" } else { send -- "$ans\r" }
+    }
+    eof { break }
+    timeout { puts "\nDRIVER: timeout"; exit 98 }
+  }
+}
+catch wait r
+exit [lindex $r 3]
+EOF
+
+PASS=0; FAIL=0
+C=""; WS=""; OUT=""
+check() {
+  local desc="$1"; shift
+  if "$@" >/dev/null 2>&1; then echo "PASS  $CASE: $desc"; PASS=$((PASS+1))
+  else echo "FAIL  $CASE: $desc"; FAIL=$((FAIL+1)); [ -f "$OUT" ] && sed 's/^/        | /' "$OUT" | tail -25; fi
+}
+out_has() { grep -qF -- "$1" "$OUT"; }
+out_lacks() { ! grep -qF -- "$1" "$OUT"; }
+g() { git -C "$1" "${@:2}"; }
+mkrepo() { mkdir -p "$1" && echo "# $(basename "$1")" > "$1/README.md" && g "$1" init -q && g "$1" add -A && g "$1" commit -qm init; }
+bare() { git init -q --bare "$1"; }
+
+new_case() {
+  CASE="$1"
+  C="$BOX/$1"; WS="$C/ws"; OUT="$C/out"
+  export EM_CONFIG_DIR="$C/cfg"
+  mkrepo "$WS/alpha"
+  mkrepo "$WS/beta"
+  g "$WS/beta" branch fix/ACME-12-login
+  mkdir -p "$WS/home/apps/shop" "$WS/home/apps/acme-portal"
+  echo shop > "$WS/home/apps/shop/README.md"
+  echo portal > "$WS/home/apps/acme-portal/README.md"
+  mkrepo "$WS/home"
+}
+rc=0
+S() { (cd "$WS" && bash "$SKILL/setup.sh" "$@") > "$OUT" 2>&1; rc=$?; }
+D() { S --defaults; }
+T() { local IFS=$'\x1f'; (cd "$WS" && ANS="$*" SETUP="$SKILL/setup.sh" expect "$BOX/drive.exp") > "$OUT" 2>&1; rc=$?; }
+base() { export EM_NAME=Tester EM_WORKSPACE="$WS" EM_WIKI="$WS/em-wiki" EM_GH_DEFAULT=me; }
+unbase() { unset EM_NAME EM_WORKSPACE EM_WIKI EM_WIKI_MODE EM_WIKI_REMOTE EM_LOCAL_DIR EM_GH_DEFAULT EM_PROJECT_GLOBS EM_IGNORE EM_LOCAL_ONLY EM_GUARD_EXTRA; }
+cfg() { (. "$EM_CONFIG_DIR/config" && eval "printf '%s' \"\${$1}\""); }
+rc_is() { [ "$rc" = "$1" ]; }
+committed() { g "$1" rev-parse -q --verify HEAD; }
+clean_tree() { [ -z "$(g "$1" status --porcelain)" ]; }
+fake_skill() {
+  local d="$BOX/skill-$1"
+  rm -rf "$d"; cp -R "$SKILL" "$d"
+  printf '%s\n' "$2" > "$d/guard.sh"
+  echo "$d"
+}
+
+case_q2() {
+  new_case q2; base
+  EM_SKILL_DIR="$BOX/missing" D
+  check "failed apply exits non-zero" bash -c "[ $rc != 0 ]"
+  check "failed apply says em is not set up" out_has "em is not set up yet"
+  check "failed apply leaves no config" test ! -e "$EM_CONFIG_DIR/config"
+  D
+  check "re-run after failure applies" rc_is 0
+  check "re-run writes config" test -f "$EM_CONFIG_DIR/config"
+  check "re-run commits the half-built wiki (q11)" committed "$WS/em-wiki"
+  check "re-run leaves wiki clean" clean_tree "$WS/em-wiki"
+  local skill
+  skill="$(fake_skill kill 'p=$PPID; top=""; while [ "$p" -gt 1 ]; do ps -o command= -p "$p" | grep -qE "^bash [^ ]*/setup[.]sh( |$)" && top=$p; p=$(ps -o ppid= -p "$p" | tr -d " "); done; git diff --cached --name-only | grep -q em-guard-selftest && [ -n "$top" ] && kill -TERM "$top"; exit 1')"
+  EM_NAME=Other EM_SKILL_DIR="$skill" D
+  check "Ctrl-C during apply exits 130" rc_is 130
+  check "interrupted apply keeps old config" test "$(cfg EM_NAME)" = Tester
+  check "interrupted self-test removes probe" test ! -e "$WS/em-wiki/.em-guard-selftest.md"
+  check "interrupted self-test unstages probe" clean_tree "$WS/em-wiki"
+  unbase
+}
+
+case_q9() {
+  new_case q9
+  S < /dev/null
+  check "no terminal exits 2" rc_is 2
+  check "no terminal says use --defaults" out_has "no terminal; use --defaults"
+  check "no terminal writes nothing" test ! -e "$EM_CONFIG_DIR"
+}
+
+case_q11() {
+  new_case q11; base
+  D
+  g "$WS/em-wiki" update-ref -d HEAD
+  D
+  check "wiki without commits gets committed on re-run" committed "$WS/em-wiki"
+  unbase
+}
+
+case_q14() {
+  new_case q14; base
+  EM_LOCAL_ONLY=alpha D
+  echo "- my own rule" >> "$EM_CONFIG_DIR/rules.md"
+  EM_LOCAL_ONLY="alpha beta" D
+  local r="$EM_CONFIG_DIR/rules.md"
+  check "newly private project appended to rules.md" grep -qx '### beta' "$r"
+  check "existing private project not duplicated" test "$(grep -cx '### alpha' "$r")" = 1
+  check "hand-written rules kept" grep -qx -- '- my own rule' "$r"
+  check "review lists the rules addition" out_has "add private projects to $r: beta"
+  unbase
+}
+
+case_q19() {
+  new_case q19; base
+  D
+  EM_NAME=Other EM_SKILL_DIR="$BOX/missing" D
+  check "hook that cannot run the guard fails the self-test" out_has "guard self-test failed"
+  check "failed self-test keeps old config" test "$(cfg EM_NAME)" = Tester
+  check "failed self-test leaves no probe" test ! -e "$WS/em-wiki/.em-guard-selftest.md"
+  chmod -x "$WS/em-wiki/.githooks/pre-commit"
+  D
+  check "non-executable hook is repaired" test -x "$WS/em-wiki/.githooks/pre-commit"
+  check "self-test passes after repair" out_has "guard self-test passed"
+  unbase
+  new_case q19-folder; base
+  EM_WIKI_MODE=folder EM_WIKI="$WS/alpha/notes" EM_SKILL_DIR="$BOX/missing" D
+  check "folder mode: fail-open hook fails the self-test" out_has "did not reject"
+  unbase
+}
+
+case_q26() {
+  new_case q26; base
+  local saved="$GIT_CONFIG_GLOBAL"
+  export GIT_CONFIG_GLOBAL="$C/empty-gitconfig"; : > "$GIT_CONFIG_GLOBAL"
+  D
+  check "no git email and --defaults fails" out_has "bad git_email"
+  check "no git email: nothing written" test ! -e "$EM_CONFIG_DIR/config"
+  T "Git email=me@example.com" "Apply=y"
+  check "interactive asks git identity and applies" rc_is 0
+  check "user.name set on wiki repo" test "$(g "$WS/em-wiki" config --local user.name)" = Tester
+  check "user.email set on wiki repo" test "$(g "$WS/em-wiki" config --local user.email)" = me@example.com
+  check "global git config untouched" test ! -s "$GIT_CONFIG_GLOBAL"
+  check "wiki committed with that identity" test "$(g "$WS/em-wiki" log -1 --format=%ae)" = me@example.com
+  export GIT_CONFIG_GLOBAL="$saved"
+  unbase
+}
+
+ALL="q2 q9 q11 q14 q19 q26"
+for c in ${CASES:-$ALL}; do "case_$c"; done
+
+echo
+echo "$PASS passed, $FAIL failed"
+if [ "$KEEP" = 1 ] || [ "$FAIL" -gt 0 ]; then echo "kept sandbox: $BOX"; else rm -rf "$BOX"; fi
+[ "$FAIL" = 0 ]
