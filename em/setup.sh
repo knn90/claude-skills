@@ -407,7 +407,7 @@ else
   rm -rf "$EM_WIKI/.githooks"
   git -C "$root" config em.localdir "$rel/$EM_LOCAL_DIR"
   git -C "$root" config em.wikidir "$rel"
-  line='[ -f "$HOME/.claude/skills/em/guard.sh" ] && { bash "$HOME/.claude/skills/em/guard.sh" || exit 1; } # em-guard'
+  line='em_guard="${EM_SKILL_DIR:-$HOME/.claude/skills/em}/guard.sh"; [ -f "$em_guard" ] && { bash "$em_guard" || exit 1; } # em-guard'
   if ! grep -qs 'em-guard' "$hook"; then
     mkdir -p "$hooks"
     [ -f "$hook" ] || echo '#!/usr/bin/env sh' > "$hook"
