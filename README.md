@@ -4,7 +4,7 @@ Personal Claude Code skills, project-agnostic.
 
 ## em
 
-Long-lived EM session: sweeps every repo in your workspace, plans the day, remembers everything in a git-backed wiki.
+Long-lived EM session: sweeps every repo in the folders you track, plans the day, remembers everything in a git-backed wiki.
 
 ### Install on a new machine
 
@@ -18,11 +18,11 @@ The wizard walks 7 stages: tools check, GitHub accounts, link the skill, Matt Po
 
 Manual route: `./install.sh`, `claude plugin marketplace add mattpocock/skills && claude plugin install mattpocock-skills@mattpocock`, `bash ~/.claude/skills/em/setup.sh`.
 
-`setup.sh` asks for your workspace, how projects are laid out (a folder of repos, or project folders inside a home repo), where the wiki lives, its git remote, and per-project rules. The wiki defaults to its own repo at `<workspace>/em-wiki`, outside every project; give a remote (`owner/em-wiki`) and setup clones it, or creates a fresh wiki if the remote is empty. Folder mode (wiki inside an existing repo) is opt-in only. Re-run it any time; `setup.sh --help` lists every setting. You can also run `/em setup` and answer in chat.
+`setup.sh` asks for the folder to start em sessions in, where the wiki lives and its git remote, the folders to track (`EM_TRACK`: paths or globs; every git repo at or under one is a project, nested repos too, and a glob like `~/Workspace/Home/apps/*` makes each app folder of a home repo a project), and per-project rules. Nothing outside the tracked folders is swept; new repos inside them are picked up automatically. The wiki defaults to its own repo at `<session folder>/em-wiki`, outside every project; give a remote (`owner/em-wiki`) and setup clones it, or creates a fresh wiki if the remote is empty. Folder mode (wiki inside an existing repo) is opt-in only. Re-run it any time; `setup.sh --help` lists every setting. You can also run `/em setup` and answer in chat.
 
 ### Daily use
 
-First session, from your workspace:
+First session, from your session folder:
 
 ```sh
 cd ~/Workspace && claude -n em
@@ -63,7 +63,7 @@ The wiki is em's memory: your notes, so it lives in its own private repo (e.g. `
 
 ### Project rules
 
-All projects are tracked by default. Per project:
+Every project in the tracked folders is tracked by default. Per project:
 
 - ignore: never swept, never written about.
 - local-only: tracked, but notes stay in the wiki's git-ignored local dir.

@@ -21,14 +21,19 @@ EM_SKILL_DIR (not a setup answer): where the wiki's guard hook looks for guard.s
 ~/.claude/skills/em; set it to run the hook from a checkout (the tests do). Not CLAUDE_SKILL_DIR, which
 Claude Code sets for SKILL.md.
 
-== You ==  Who EM works for and where your code lives
+== You ==  Who EM works for and where its sessions run
   EM_NAME           Your name (EM uses it in plans and notes)
-  EM_WORKSPACE      Workspace folder: the one that holds all your git repos
+  EM_WORKSPACE      Folder to start EM sessions in
+                    em() cds here. The wiki and every EM_TRACK entry must be inside it; project ids are paths
+                    relative to it, so changing it changes ids (the review warns). ~ and $HOME expand; a relative
+                    path is taken from the current folder. Default: the current value; else the lowest folder
+                    holding the EM_TRACK entries and the wiki; else the folder around the current repo.
 
 == Wiki ==  EM keeps its memory in a markdown wiki
   EM_WIKI_MODE      Where should it live? repo = its own git repo, folder = a folder inside a repo you already have
   EM_WIKI           Wiki folder path (repo) / Wiki folder, inside an existing repo (folder)
-                    ~ and $HOME expand; a relative path is taken inside the workspace. Must be empty
+                    ~ and $HOME expand; a relative path is taken inside the session folder. Must be inside the
+                    session folder (default <session folder>/em-wiki), and empty
                     (a .git without commits counts as empty) or an em wiki. A repo wiki inside another
                     repo is added to that repo's .git/info/exclude.
                     Changed on re-run: the old wiki stays where it is (sweeps skip it). In repo mode an empty
@@ -54,20 +59,27 @@ Claude Code sets for SKILL.md.
   EM_GIT_EMAIL      Git email for wiki commits (git has none; saved in the wiki repo only)
                     Asked only when git has no user.email; then --defaults needs it. Not saved in config.
 
-== Projects ==  EM sweeps every git repo in the workspace; each repo is one project unless you say otherwise
+== Projects ==  EM tracks the git repos in the folders you list, and nothing outside them
   EM_GH_DEFAULT     gh account to use when a repo's owner isn't one of your logged-in accounts
                     (must be one of them; optional only when gh has no logged-in accounts)
-  EM_PROJECT_GLOBS  optional. Does any repo hold several projects? Give their folders as globs (e.g. home/apps/*).
-                    Leave empty if each repo is one project
+  EM_TRACK          Folders to track (paths or globs, space-separated), e.g. ~/Workspace/Home ~/Workspace/Home/apps/*
+                    Each git repo at or up to 4 levels under an entry is a project, nested repos included
+                    (node_modules, build, dist, linked worktrees and submodules skipped); new repos there are
+                    tracked automatically. An entry or glob match that is a plain folder inside a repo is a project
+                    too (a home repo's apps). ~ and $HOME expand; a relative entry is taken from the current
+                    folder; saved absolute. Each entry must be inside the session folder and find a project.
+                    Default: the session folder. A config from before EM_TRACK is migrated once: EM_WORKSPACE
+                    plus each EM_PROJECT_GLOBS glob under it (same projects).
   EM_IGNORE         optional. Projects EM should never touch (ids from the list; Learn/ covers everything under Learn)
                     The list: projects the wizard shows before this step (same as `sweep.sh --list`).
-
-== Privacy ==  What must never leave this machine
+                    Ignoring every project is refused.
   EM_LOCAL_ONLY     optional. Private projects (e.g. employer work): EM tracks them, but their notes stay in
                     <EM_LOCAL_DIR>/ and are never pushed. The last part of each one's id (home/apps/acme → acme)
                     goes to guard-patterns under a "# auto:<id>" line and leaves when the project stops being
                     private; hand-written lines are never touched. Newly private: review counts shared pages
                     that mention it.
+
+== Privacy ==  What must never leave this machine
   EM_GUARD_EXTRA    optional. Words that must never be pushed in the wiki, e.g. ticket prefixes or company names
                     (regex, space-separated). Private project names are added automatically.
                     Refused: under 4 characters, matching empty text, or matching the wiki template.
@@ -89,7 +101,7 @@ SKILL="$(cd "$(dirname "$0")" && pwd)"
 DIR="${EM_CONFIG_DIR:-$HOME/.config/em}"
 CONFIG="$DIR/config"
 GUARD="$DIR/guard-patterns"
-VARS="EM_NAME EM_WORKSPACE EM_WIKI_MODE EM_WIKI EM_WIKI_REMOTE EM_LOCAL_DIR EM_GH_DEFAULT EM_PROJECT_GLOBS EM_IGNORE EM_LOCAL_ONLY EM_GUARD_EXTRA"
+VARS="EM_NAME EM_WORKSPACE EM_WIKI_MODE EM_WIKI EM_WIKI_REMOTE EM_LOCAL_DIR EM_GH_DEFAULT EM_TRACK EM_IGNORE EM_LOCAL_ONLY EM_GUARD_EXTRA"
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/em-setup.XXXXXX")"
 applying=0
@@ -166,10 +178,17 @@ legacy_guard_extra() {
     | grep -vxF -f <(for p in ${EM_LOCAL_ONLY:-}; do guard_word "$p"; done) | paste -sd ' ' - || true
 }
 saved_guard=""
+migrated=0
 load_config() {
   local v
   for v in $VARS; do eval "pre_$v=\${$v-__unset__}"; unset "$v"; done
+  unset EM_PROJECT_GLOBS
   [ -f "$CONFIG" ] && . "$CONFIG"
+  if [ -f "$CONFIG" ] && [ -z "${EM_TRACK+x}" ] && [ -n "${EM_WORKSPACE:-}" ]; then
+    EM_TRACK="${EM_WORKSPACE%/}"
+    for v in ${EM_PROJECT_GLOBS:-}; do EM_TRACK="$EM_TRACK ${EM_WORKSPACE%/}/$v"; done
+    migrated=1
+  fi
   [ -n "${EM_GUARD_EXTRA+x}" ] || EM_GUARD_EXTRA="$(legacy_guard_extra)"
   saved_guard="$EM_GUARD_EXTRA"
   for v in $VARS; do
@@ -241,12 +260,27 @@ section() {
   if [ -n "${2:-}" ]; then echo "$2"; fi
 }
 
-check_workspace() {
+check_session() {
   val="$(expand_home "$val")"
+  case "$val" in /*) ;; *) val="$PWD/$val" ;; esac
   [ -d "$val" ] || { complain "$val does not exist"; return; }
-  [ -n "$(git_dirs "$val" | head -1)" ] || { complain "no git repos within 4 levels of $val; pick the folder that contains your repos"; return; }
   val="$(cd "$val" && pwd -P)"
 }
+literal_prefix() {
+  local p="${1%%[*?[]*}"
+  [ "$p" = "$1" ] || p="${p%/*}"
+  printf '%s' "${p%/}"
+}
+common_dir() {
+  local c="" p first=1
+  for p in "$@"; do
+    p="$(literal_prefix "$(abspath "$p" "$PWD")")"
+    if [ "$first" = 1 ]; then c="$p"; first=0; continue; fi
+    while [ -n "$c" ] && [ "$p" != "$c" ] && [ "${p#"$c"/}" = "$p" ]; do c="${c%/*}"; done
+  done
+  nearest_existing "${c:-/}"
+}
+inside_session() { case "$1/" in "$EM_WORKSPACE"/*) return 0 ;; esac; return 1; }
 check_mode() {
   val="$(printf '%s' "$val" | tr '[:upper:]' '[:lower:]')"
   case "$val" in repo|folder) ;; *) complain "answer repo or folder" ;; esac
@@ -265,6 +299,7 @@ wiki_kind() {
 check_wiki() {
   local root near kind
   val="$(abspath "$val" "$EM_WORKSPACE")"
+  if ! inside_session "$val" || [ "$val" = "$EM_WORKSPACE" ]; then complain "$val is outside the session folder $EM_WORKSPACE; pick a path inside it (or change the session folder)"; return; fi
   near="$(nearest_existing "$val")"
   if [ ! -d "$near" ]; then complain "$near is a file"; return; fi
   if [ ! -w "$near" ]; then complain "$near is not writable"; return; fi
@@ -388,18 +423,49 @@ projectish() {
   done
 }
 glob_hints() {
-  git_dirs "$EM_WORKSPACE" | sed 's#/\.git$##' | sort \
+  local e
+  set +f
+  for e in $EM_TRACK; do [ -d "$e" ] && git_dirs "$e"; done | sed 's#/\.git$##' | sort -u \
     | while read -r r; do is_wiki "$r" && continue; subdirs "$r"; done | while read -r d; do
         kids="$(subdirs "$d" | projectish)"
         n="$(printf '%s' "$kids" | grep -c . || true)"
-        [ "$n" -ge 2 ] && echo "  ${d#$EM_WORKSPACE/}/*  ($n projects: $(echo "$kids" | head -3 | sed 's#.*/##' | paste -sd ' ' -) ...)"
+        [ "$n" -ge 2 ] && echo "  $d/*  ($n projects: $(echo "$kids" | head -3 | sed 's#.*/##' | paste -sd ' ' -) ...)"
       done | head -15 || true
+  set -f
 }
 project_ids=""
+ids_for() {
+  write_config "$TMP/config"
+  EM_CONFIG="$TMP/config" bash "$SKILL/sweep.sh" --list 2>/dev/null || true
+}
 list_projects() {
-  EM_IGNORE="" write_config "$TMP/config"
-  project_ids="$(EM_CONFIG="$TMP/config" bash "$SKILL/sweep.sh" --list 2>/dev/null || true)"
+  project_ids="$(EM_IGNORE="" ids_for)"
   if [ -n "$project_ids" ]; then printf '%s\n' "$project_ids" | sed 's/^/  /'; else echo "  (none found)"; fi
+}
+is_glob() { case "$1" in *[*?[]*) return 0 ;; esac; return 1; }
+check_track() {
+  local e p m hit out=""
+  for e in $val; do
+    p="$(abspath "$e" "$PWD")"
+    in_words "$p" $out && continue
+    inside_session "$p" || { complain "$e is outside the session folder $EM_WORKSPACE; track folders inside it (or change the session folder)"; return; }
+    if is_glob "$p"; then
+      hit=0
+      set +f
+      for m in $p; do [ -d "$m" ] && hit=1; done
+      set -f
+      [ "$hit" = 1 ] || { complain "$e matches no folder"; return; }
+    elif [ ! -d "$p" ]; then complain "$e does not exist"; return
+    fi
+    [ -n "$(EM_TRACK="$p" EM_IGNORE="" ids_for)" ] || { complain "$e holds no project: no git repo at or up to 4 levels under it, and it is not a folder inside a repo"; return; }
+    out="$out $p"
+  done
+  val="${out# }"
+  [ -n "$val" ] || complain "required"
+}
+check_ignore() {
+  check_ids || return
+  [ -z "$val" ] || [ -n "$(EM_IGNORE="$val" ids_for)" ] || complain "that ignores every project; EM needs at least one"
 }
 guard_suggestions() {
   local p
@@ -411,12 +477,16 @@ guard_suggestions() {
 
 accounts="$(gh auth status 2>/dev/null | sed -nE 's/.*account ([^ ]+).*/\1/p' | paste -sd ' ' - || true)"
 
-section "You" "Who EM works for and where your code lives."
+section "You" "Who EM works for and where its sessions run."
 ask EM_NAME req "Your name (EM uses it in plans and notes)" "${EM_NAME:-$(id -un)}"
-ws_default="$PWD"
-if top="$(git rev-parse --show-toplevel 2>/dev/null)"; then ws_default="$(dirname "$top")"; fi
-[ "$ws_default" = "$HOME" ] && [ -d "$HOME/Workspace" ] && ws_default="$HOME/Workspace"
-ask EM_WORKSPACE req "Workspace folder: the one that holds all your git repos" "${EM_WORKSPACE:-$ws_default}" check_workspace
+if [ -n "$EM_TRACK" ]; then
+  ws_default="$(common_dir $EM_TRACK ${EM_WIKI:-})"
+else
+  ws_default="$PWD"
+  if top="$(git rev-parse --show-toplevel 2>/dev/null)"; then ws_default="$(dirname "$top")"; fi
+  [ "$ws_default" = "$HOME" ] && [ -d "$HOME/Workspace" ] && ws_default="$HOME/Workspace"
+fi
+ask EM_WORKSPACE req "Folder to start EM sessions in" "${EM_WORKSPACE:-$ws_default}" check_session
 
 section "Wiki" "EM keeps its memory in a markdown wiki."
 ask EM_WIKI_MODE req "Where should it live? repo = its own git repo, folder = a folder inside a repo you already have" "${EM_WIKI_MODE:-repo}" check_mode
@@ -495,29 +565,30 @@ if [ -z "$(git -C "$id_dir" config user.email || true)" ]; then
   ask git_email req "Git email for wiki commits (git has none; saved in the wiki repo only)" "${EM_GIT_EMAIL:-}" check_email
 fi
 
-section "Projects" "EM sweeps every git repo in the workspace; each repo is one project unless you say otherwise."
+section "Projects" "EM tracks the git repos in the folders you list (nested repos too), and nothing outside them."
 if [ -n "$accounts" ]; then gh_kind=req; else gh_kind=opt; fi
 check_gh() { [ -z "$accounts" ] || in_words "$val" $accounts || complain "$val is not a logged-in gh account (logged in: $accounts)"; }
 ask EM_GH_DEFAULT "$gh_kind" "gh account to use when a repo's owner isn't one of your logged-in accounts (logged in: ${accounts:-none})" "${EM_GH_DEFAULT:-${accounts%% *}}" check_gh
 
+track_before="${EM_TRACK:-$EM_WORKSPACE}"
+EM_TRACK="$track_before"
 echo
-echo "Projects in $EM_WORKSPACE:"
+echo "Projects in ${EM_TRACK} (ids relative to $EM_WORKSPACE):"
 list_projects
 hints="$(glob_hints)"
 if [ -n "$hints" ]; then
-  echo "Folders inside repos that look like they hold several projects:"
+  echo "Folders inside repos that look like they hold several projects (add one as a glob to track each):"
   echo "$hints"
 fi
-globs_before="$EM_PROJECT_GLOBS"
-ask EM_PROJECT_GLOBS opt "Does any repo hold several projects? Give their folders as globs (e.g. home/apps/*). Leave empty if each repo is one project" "$EM_PROJECT_GLOBS"
-if [ "$EM_PROJECT_GLOBS" != "$globs_before" ]; then
-  echo "Projects with these globs:"
+ask EM_TRACK req "Folders to track (paths or globs, space-separated), e.g. ~/Workspace/Home ~/Workspace/Home/apps/*" "$track_before" check_track
+if [ "$EM_TRACK" != "$track_before" ]; then
+  echo "Projects in these folders:"
   list_projects
 fi
-ask EM_IGNORE opt "Projects EM should never touch (ids from the list; Learn/ covers everything under Learn)" "$EM_IGNORE" check_ids
+ask EM_IGNORE opt "Projects EM should never touch (ids from the list; Learn/ covers everything under Learn)" "$EM_IGNORE" check_ignore
+ask EM_LOCAL_ONLY opt "Private projects (e.g. employer work): EM tracks them, but their notes stay in $EM_LOCAL_DIR/ and are never pushed" "$EM_LOCAL_ONLY" check_ids
 
 section "Privacy" "What must never leave this machine."
-ask EM_LOCAL_ONLY opt "Private projects (e.g. employer work): EM tracks them, but their notes stay in $EM_LOCAL_DIR/ and are never pushed" "$EM_LOCAL_ONLY" check_ids
 suggested="$(guard_suggestions)"
 if [ -n "$suggested" ]; then echo "  suggested from private projects' branches: $suggested"; fi
 ask EM_GUARD_EXTRA opt "Words that must never be pushed in the wiki, e.g. ticket prefixes or company names (regex, space-separated). Private project names are added automatically" "$EM_GUARD_EXTRA" check_guard
@@ -552,13 +623,13 @@ guard_add="$(echo $guard_add)"
 guard_drop="$(echo $guard_drop)"
 
 for w in $EM_IGNORE $EM_LOCAL_ONLY; do id_matches "$w" || warn "$w matches no project in the list (typo?)"; done
-set +f
-for gl in $EM_PROJECT_GLOBS; do
-  m=0
-  for d in "$EM_WORKSPACE"/$gl; do [ -d "$d" ] && m=1; done
-  [ "$m" = 1 ] || warn "glob $gl matches no folder in $EM_WORKSPACE"
-done
-set -f
+if [ -f "$CONFIG" ] && [ -n "$saved_EM_WORKSPACE" ] && [ "$saved_EM_WORKSPACE" != "$EM_WORKSPACE" ]; then
+  old_ids="$(EM_WORKSPACE="$saved_EM_WORKSPACE" EM_IGNORE="" ids_for)"
+  if [ -n "$old_ids" ] && [ "$(wc -l <<< "$old_ids")" = "$(wc -l <<< "$project_ids")" ]; then
+    id_changes="$(paste -d '\t' <(printf '%s\n' "$old_ids") <(printf '%s\n' "$project_ids") | awk -F'\t' '$1 != $2 { n++; if (n <= 3) printf "%s%s → %s", (n > 1 ? ", " : ""), $1, $2 } END { if (n > 3) printf " (+%d more)", n - 3 }')"
+    [ -z "$id_changes" ] || warn "session folder changed, so project ids changed: $id_changes; update ids in EM_IGNORE / EM_LOCAL_ONLY, rules.md and wiki pages"
+  fi
+fi
 if [ -d "$src" ]; then
   for p in $EM_LOCAL_ONLY; do
     in_words "$p" $saved_EM_LOCAL_ONLY && continue
@@ -621,6 +692,7 @@ if [ -n "$warns" ]; then
 fi
 echo
 echo "Will:"
+[ "$migrated" = 1 ] && echo "  - migrate the config: EM_WORKSPACE + EM_PROJECT_GLOBS → EM_TRACK (same projects); EM_PROJECT_GLOBS is dropped"
 if [ -n "$copy_from" ]; then
   echo "  - copy the wiki $copy_from → $EM_WIKI with its history (git clone); $copy_from stays as it is"
 elif [ -d "$TMP/wiki" ]; then

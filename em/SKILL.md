@@ -13,13 +13,13 @@ This is one long-lived session named `em`. It is compacted, never cleared. Every
 
 This skill is shared across machines; everything machine-specific lives in `<config>` (`$EM_CONFIG_DIR`, default `~/.config/em`), written by `setup.sh`:
 
-- `config`: shell variables. `EM_WORKSPACE`, `EM_WIKI`, `EM_LOCAL_DIR` are the `<workspace>`, `<wiki>`, `<local>` below; `EM_WIKI_MODE` is `repo` (wiki is its own git repo) or `folder` (wiki is a folder inside a repo, such as a home repo). `bash ${CLAUDE_SKILL_DIR}/setup.sh --help` documents every variable.
+- `config`: shell variables. `EM_WORKSPACE` (the folder EM sessions start in), `EM_WIKI`, `EM_LOCAL_DIR` are the `<session>`, `<wiki>`, `<local>` below; `EM_TRACK` lists the folders EM tracks; `EM_WIKI_MODE` is `repo` (wiki is its own git repo) or `folder` (wiki is a folder inside a repo, such as a home repo). `bash ${CLAUDE_SKILL_DIR}/setup.sh --help` documents every variable.
 - `rules.md`: free-form rules and extra sweep sources. Edit it when the user states a new rule.
 - `guard-patterns`: one regex per line; the guard rejects wiki commits matching any of them.
 
 ### Projects
 
-A **project** is a git repo in `<workspace>`, or a folder matching `EM_PROJECT_GLOBS` inside one (a home repo holding many projects). `bash ${CLAUDE_SKILL_DIR}/sweep.sh --list` prints their ids. Every project is tracked unless the config gives it a rule:
+A **project** is a git repo at or under an `EM_TRACK` entry (nested repos included), or an entry or glob match that is a folder inside a repo (a home repo holding many projects). Nothing outside `EM_TRACK` is tracked. Ids are paths relative to `<session>`; `bash ${CLAUDE_SKILL_DIR}/sweep.sh --list` prints them. Every project is tracked unless the config gives it a rule:
 
 - `EM_IGNORE`: invisible to EM. Sweeps skip it; the wiki holds nothing about it.
 - `EM_LOCAL_ONLY`: tracked, with every page, source and claim about it (repo, tickets, people, organisation) inside `<wiki>/<local>/`. Its identifying names belong in `guard-patterns`.
@@ -28,7 +28,7 @@ A **project** is a git repo in `<workspace>`, or a folder matching `EM_PROJECT_G
 ## Start
 
 1. If `<config>/config` is missing or `$ARGUMENTS` is `setup`, run **Setup**.
-2. Read `config` and `rules.md`. Confirm the working directory is `<workspace>`; if not, tell the user to restart there.
+2. Read `config` and `rules.md`. Confirm the working directory is `<session>`; if not, tell the user to restart there.
    On the first `/em` (no page yet in `<local>/days/`), remind the user that `em` resumes the session by name: if they did not start with `claude -n em`, they run `/rename em` now.
 3. **Query** the wiki: read `<wiki>/CLAUDE.md`, `<wiki>/index.md` and `<wiki>/<local>/index.md`.
 4. If `<wiki>/<local>/days/<today>.md` is missing, run **Plan**. Otherwise act on `$ARGUMENTS`: `plan` → Plan, `sweep` → Sweep, `lint` → Lint, empty → ask what's next.

@@ -7,7 +7,7 @@ usage: setup-cases.sh [--keep] [case ...]
 
 Runs setup.sh from this checkout against throwaway workspaces, bare remotes and a fake gh,
 one sandbox per case, and checks what it leaves behind. No Claude sessions; takes seconds.
-Cases are named after the setup wizard design decisions (q2 ... q26); default runs all.
+Cases are named after the setup wizard design decisions (q2 ... q26, t1 ... t16, layout); default runs all.
 Touches nothing outside the sandbox: HOME, TMPDIR, EM_CONFIG_DIR and git global config are faked.
 Interactive cases need expect (ships with macOS).
 EOF
@@ -121,7 +121,7 @@ S() { (cd "${RUN_DIR:-$WS}" && bash "$SKILL/setup.sh" "$@") > "$OUT" 2>&1; rc=$?
 D() { S --defaults; }
 T() { local IFS=$'\x1f'; (cd "$WS" && ANS="$*" SETUP="$SKILL/setup.sh" expect "$BOX/drive.exp") > "$OUT" 2>&1; rc=$?; }
 base() { export EM_NAME=Tester EM_WORKSPACE="$WS" EM_WIKI="$WS/em-wiki" EM_GH_DEFAULT=me; }
-unbase() { unset EM_NAME EM_WORKSPACE EM_WIKI EM_WIKI_MODE EM_WIKI_REMOTE EM_LOCAL_DIR EM_GH_DEFAULT EM_PROJECT_GLOBS EM_IGNORE EM_LOCAL_ONLY EM_GUARD_EXTRA; }
+unbase() { unset EM_NAME EM_WORKSPACE EM_WIKI EM_WIKI_MODE EM_WIKI_REMOTE EM_LOCAL_DIR EM_GH_DEFAULT EM_TRACK EM_IGNORE EM_LOCAL_ONLY EM_GUARD_EXTRA; }
 cfg() { (. "$EM_CONFIG_DIR/config" && eval "printf '%s' \"\${$1}\""); }
 rc_is() { [ "$rc" = "$1" ]; }
 committed() { g "$1" rev-parse -q --verify HEAD; }
@@ -251,24 +251,24 @@ case_q15() {
 
 case_q17() {
   new_case q17; base
-  EM_WIKI='$HOME/w1' D
-  check '$HOME expanded' test -f "$HOME/w1/CLAUDE.md"
+  HOME="$WS" EM_WIKI='$HOME/w1' D
+  check '$HOME expanded' test -f "$WS/w1/CLAUDE.md"
   new_case q17-tilde; base
-  EM_WIKI='~/w2' D
-  check '~ expanded' test -f "$HOME/w2/CLAUDE.md"
+  HOME="$WS" EM_WIKI='~/w2' D
+  check '~ expanded' test -f "$WS/w2/CLAUDE.md"
   new_case q17-rel; base
   RUN_DIR="$C" EM_WIKI=notes/wiki D
   check "relative wiki path resolved against workspace" test -f "$WS/notes/wiki/CLAUDE.md"
   new_case q17-file; base
-  echo x > "$C/afile"
-  EM_WIKI="$C/afile/sub" D
-  check "path through a file refused during ask" out_has "$C/afile is a file"
+  echo x > "$WS/afile"
+  EM_WIKI="$WS/afile/sub" D
+  check "path through a file refused during ask" out_has "$WS/afile is a file"
   check "refused: nothing written" test ! -e "$EM_CONFIG_DIR"
   new_case q17-ro; base
-  mkdir -p "$C/ro" && chmod 555 "$C/ro"
-  EM_WIKI="$C/ro/w" D
-  check "unwritable parent refused during ask" out_has "$C/ro is not writable"
-  chmod 755 "$C/ro"
+  mkdir -p "$WS/ro" && chmod 555 "$WS/ro"
+  EM_WIKI="$WS/ro/w" D
+  check "unwritable parent refused during ask" out_has "$WS/ro is not writable"
+  chmod 755 "$WS/ro"
   unbase
 }
 
@@ -471,7 +471,7 @@ case_q6() {
 
 case_q12() {
   new_case q12; base
-  EM_PROJECT_GLOBS="home/apps/*" D
+  EM_TRACK="$WS $WS/home/apps/*" D
   cp -R "$WS/em-wiki" "$WS/stray-wiki"
   cp -R "$SKILL/wiki-template" "$WS/home/apps/old-wiki"
   check "other em wiki repo in workspace skipped" not_listed stray-wiki
@@ -505,7 +505,7 @@ case_q7() {
 
 case_q8() {
   new_case q8; base
-  EM_PROJECT_GLOBS="home/apps/*" D
+  EM_TRACK="$WS $WS/home/apps/*" D
   echo "notes on acme-portal" > "$WS/em-wiki/portal.md"
   g "$WS/em-wiki" add portal.md && g "$WS/em-wiki" commit -qm "ingest: portal"
   EM_LOCAL_ONLY=home/apps/acme-portal D
@@ -525,7 +525,7 @@ case_q13() {
   EM_GUARD_EXTRA='a(bcd' D; check "invalid regex refused" out_has "a(bcd: not a valid regex"
   check "refused: nothing written" test ! -e "$EM_CONFIG_DIR"
   mkdir -p "$WS/home/apps/xy" && echo xy > "$WS/home/apps/xy/README.md" && g "$WS/home" add -A && g "$WS/home" commit -qm xy
-  EM_PROJECT_GLOBS="home/apps/*" EM_LOCAL_ONLY="home/apps/xy home/apps/acme-portal" D
+  EM_TRACK="$WS $WS/home/apps/*" EM_LOCAL_ONLY="home/apps/xy home/apps/acme-portal" D
   check "short private name: setup still applies" rc_is 0
   check "short private name: review says no guard word" out_has "no guard word for home/apps/xy ('xy': shorter than 4 characters)"
   check "full folder name used as guard word" grep -qx acme-portal "$EM_CONFIG_DIR/guard-patterns"
@@ -535,12 +535,11 @@ case_q13() {
 
 case_q23() {
   new_case q23; base
-  EM_IGNORE="nonexistent" EM_LOCAL_ONLY="alpah" EM_PROJECT_GLOBS="nope/*" D
+  EM_IGNORE="nonexistent" EM_LOCAL_ONLY="alpah" D
   check "unknown ids not rejected" rc_is 0
   check "review warns on unknown ignore id" out_has "nonexistent matches no project"
   check "review warns on unknown private id" out_has "alpah matches no project"
-  check "review warns on glob matching nothing" out_has "glob nope/* matches no folder"
-  EM_IGNORE="Learn/ alpha" EM_LOCAL_ONLY=- EM_PROJECT_GLOBS=- D
+  EM_IGNORE="Learn/ alpha" EM_LOCAL_ONLY=- D
   check "known ids not warned" out_lacks "alpha matches no project"
   unbase
 }
@@ -599,7 +598,7 @@ case_q22() {
 
 case_basics() {
   new_case basics; base
-  EM_PROJECT_GLOBS="home/apps/*" EM_LOCAL_ONLY=home/apps/acme-portal EM_GUARD_EXTRA="ACME-[0-9]" D
+  EM_TRACK="$WS $WS/home/apps/*" EM_LOCAL_ONLY=home/apps/acme-portal EM_GUARD_EXTRA="ACME-[0-9]" D
   check "fresh repo-mode run applies" out_has "guard self-test passed"
   check "repo mode: review lists the hook install" out_has "install the em guard hook $WS/em-wiki/.githooks/pre-commit and set core.hooksPath .githooks"
   local cfg_before guard_before head
@@ -621,7 +620,190 @@ case_basics() {
   unbase
 }
 
-ALL="basics q2 q3 q4 q5 q6 q7 q8 q12 q13 q20 q21 q22 q23 q25 q10 q16 q9 q11 q14 q15 q17 q18 q19 q24 q26"
+listed() { list | grep -x "$1" >/dev/null; }
+list_is() { [ "$(list)" = "$(printf '%s\n' "$@")" ]; }
+sweep_out() { EM_CONFIG="$EM_CONFIG_DIR/config" bash "$SKILL/sweep.sh" 2>&1; }
+dirty_of() { sweep_out | awk -v h="## $1" '$0 == h { f = 1; next } f && /^uncommitted files/ { print $NF; exit }'; }
+old_config() {
+  mkdir -p "$EM_CONFIG_DIR"
+  printf "EM_NAME='Tester'\nEM_WORKSPACE='%s'\nEM_WIKI_MODE='repo'\nEM_WIKI='%s'\nEM_WIKI_REMOTE=''\nEM_LOCAL_DIR='local'\nEM_GH_DEFAULT='me'\nEM_PROJECT_GLOBS='%s'\nEM_IGNORE='%s'\nEM_LOCAL_ONLY='%s'\n" \
+    "$WS" "$WS/em-wiki" "$1" "$2" "$3" > "$EM_CONFIG_DIR/config"
+}
+
+case_t1() {
+  new_case t1; base
+  RUN_DIR="$WS/home" EM_TRACK="apps/* ../alpha" D
+  check "relative entries resolved against cwd and saved absolute" test "$(cfg EM_TRACK)" = "$WS/home/apps/* $WS/alpha"
+  HOME="$WS" EM_TRACK='~/beta $HOME/alpha' D
+  check "~ and \$HOME entries expanded" test "$(cfg EM_TRACK)" = "$WS/beta $WS/alpha"
+  unbase
+}
+
+case_t2() {
+  new_case t2; base
+  mkrepo "$WS/d1/d2/three"
+  mkrepo "$WS/d1/d2/d3/four"
+  mkrepo "$WS/alpha/node_modules/nm"
+  mkrepo "$WS/build/b"
+  mkrepo "$WS/x/dist/d"
+  D
+  check "repo 3 levels under entry listed" listed d1/d2/three
+  check "repo 4 levels under entry not listed" not_listed d1/d2/d3/four
+  check "repo under node_modules skipped" not_listed alpha/node_modules/nm
+  check "repo under build skipped" not_listed build/b
+  check "repo under dist skipped" not_listed x/dist/d
+  unbase
+}
+
+case_t3() {
+  new_case t3; base
+  g "$WS/alpha" worktree add -q "$WS/alpha-wt" 2>/dev/null
+  g "$WS/alpha" worktree add -q "$WS/alpha/wt-in" 2>/dev/null
+  g "$WS/home" -c protocol.file.allow=always submodule add -q "$WS/beta" sub 2>/dev/null
+  g "$WS/home" commit -qm sub
+  D
+  check "linked worktree skipped" not_listed alpha-wt
+  check "linked worktree inside repo skipped" not_listed alpha/wt-in
+  check "submodule skipped" not_listed home/sub
+  check "repos themselves still listed" list_is alpha beta home
+  check "worktree inside repo not counted dirty" test "$(dirty_of alpha)" = 0
+  unbase
+}
+
+case_t6() {
+  new_case t6; base
+  EM_IGNORE=beta D
+  check "ids relative to session folder" list_is alpha home
+  unbase
+  EM_WORKSPACE="$C" D
+  check "review warns that ids change with the session folder" out_has "session folder changed, so project ids changed: alpha → ws/alpha"
+  check "ids now relative to new session folder" listed ws/alpha
+}
+
+case_t7() {
+  new_case t7; base
+  mkdir -p "$WS/group" && mkrepo "$WS/group/g1"
+  EM_TRACK="$WS/* $WS/home/apps/*" D
+  check "glob match that is a repo is a project" listed alpha
+  check "glob match that is a plain folder in a repo is a project" listed home/apps/shop
+  check "glob match outside any repo searched like a path" listed group/g1
+  check "repo holding folder projects not listed itself" not_listed home
+  EM_TRACK="$WS/home/apps/shop" D
+  check "plain path that is a folder in a repo is a project" list_is home/apps/shop
+  unbase
+}
+
+case_t8() {
+  new_case t8; base
+  EM_TRACK="$WS/alpha $WS/home" D
+  check "repo outside entries not tracked" not_listed beta
+  mkrepo "$WS/home/newer"
+  check "new repo under an entry tracked without re-running setup" listed home/newer
+  unbase
+}
+
+case_t9() {
+  new_case t9
+  old_config "" "" "x"
+  local before
+  before="$(list)"
+  check "unmigrated config still lists the old projects" test "$before" = "$(printf 'alpha\nbeta\nhome')"
+  D
+  check "migration applies" rc_is 0
+  check "review says it migrates" out_has "migrate the config: EM_WORKSPACE + EM_PROJECT_GLOBS → EM_TRACK"
+  check "workspace becomes the single entry" test "$(cfg EM_TRACK)" = "$WS"
+  check "EM_PROJECT_GLOBS dropped" bash -c "! grep -q EM_PROJECT_GLOBS '$EM_CONFIG_DIR/config'"
+  check "session folder kept" test "$(cfg EM_WORKSPACE)" = "$WS"
+  check "same projects after migration" test "$(list)" = "$before"
+  D
+  check "second run: nothing left to migrate" out_lacks "migrate the config"
+  new_case t9-globs
+  old_config "home/apps/*" "home/apps/shop" ""
+  before="$(list)"
+  check "unmigrated globs config lists folder projects" test "$before" = "$(printf 'alpha\nbeta\nhome/apps/acme-portal')"
+  D
+  check "globs become glob entries" test "$(cfg EM_TRACK)" = "$WS $WS/home/apps/*"
+  check "ignore kept" test "$(cfg EM_IGNORE)" = home/apps/shop
+  check "same projects after glob migration" test "$(list)" = "$before"
+}
+
+case_t11() {
+  new_case t11; base
+  EM_TRACK="$WS/nope" D
+  check "missing entry refused naming it" out_has "$WS/nope does not exist"
+  EM_TRACK="$WS/zz*" D
+  check "glob matching nothing refused" out_has "$WS/zz* matches no folder"
+  mkdir -p "$WS/empty"
+  EM_TRACK="$WS/alpha $WS/empty" D
+  check "entry without a project refused" out_has "$WS/empty holds no project"
+  check "refused: nothing written" test ! -e "$EM_CONFIG_DIR/config"
+  EM_TRACK="$WS/alpha $WS/home" D
+  rm -rf "$WS/alpha"
+  unbase
+  D
+  check "entry gone on re-run reported" out_has "EM_TRACK: current value $WS/alpha $WS/home can't be used"
+  check "gone entry stops --defaults" out_has "bad EM_TRACK"
+  T "Folders to track=$WS/home" "Apply=y"
+  check "interactive: gone entry not offered, new answer applied" test "$(cfg EM_TRACK)" = "$WS/home"
+  EM_IGNORE=home D
+  check "ignoring every project refused" out_has "ignores every project"
+}
+
+case_t12() {
+  new_case t12; base
+  mkrepo "$C/outside"
+  EM_TRACK="$WS $C/outside" D
+  check "entry outside session folder refused" out_has "$C/outside is outside the session folder $WS"
+  EM_WIKI="$C/wiki" D
+  check "wiki outside session folder refused" out_has "$C/wiki is outside the session folder $WS"
+  check "refused: nothing written" test ! -e "$EM_CONFIG_DIR"
+  unbase
+}
+
+case_t14() {
+  new_case t14
+  T "Apply=n"
+  local order
+  order="$(grep -oE '^(Your name|Folder to start EM sessions in|Where should it live|Wiki folder path|Folders to track|Projects EM should never touch|Private projects|Words that must)' "$OUT" | paste -sd '|' -)"
+  check "prompt order: you, session, wiki, projects, privacy" test "$order" = "Your name|Folder to start EM sessions in|Where should it live|Wiki folder path|Folders to track|Projects EM should never touch|Private projects|Words that must"
+  check "wiki default inside session folder" out_has "Wiki folder path [$WS/em-wiki]"
+  check "track default is the session folder" out_has "space-separated), e.g. ~/Workspace/Home ~/Workspace/Home/apps/* [$WS]"
+}
+
+case_t15() {
+  new_case t15; base
+  EM_TRACK="$WS $WS/alpha $WS $WS/a*" D
+  check "duplicate entries dropped" test "$(cfg EM_TRACK)" = "$WS $WS/alpha $WS/a*"
+  check "overlapping entries list each project once" list_is alpha beta home
+  unbase
+}
+
+case_t16() {
+  new_case t16
+  S --help
+  check "help documents EM_TRACK" out_has "EM_TRACK          Folders to track"
+  check "help mentions migration of EM_PROJECT_GLOBS only" bash -c "[ \$(grep -c EM_PROJECT_GLOBS '$OUT') = 1 ]"
+  check "SKILL.md defines projects by EM_TRACK" grep -q 'at or under an `EM_TRACK` entry' "$SKILL/SKILL.md"
+  check "SKILL.md no longer mentions EM_PROJECT_GLOBS" bash -c "! grep -q EM_PROJECT_GLOBS '$SKILL/SKILL.md'"
+}
+
+case_layout() {
+  new_case layout
+  WS="$C/Workspace"
+  local H="$WS/Home"
+  mkrepo "$H"; mkrepo "$H/Project1"; mkrepo "$H/Project2"; mkrepo "$WS/claude-skills"
+  export EM_NAME=Tester EM_WORKSPACE="$H" EM_WIKI="$H/em-wiki" EM_GH_DEFAULT=me
+  D
+  check "home layout applies" rc_is 0
+  check "projects are Home, Project1, Project2" list_is Home Project1 Project2
+  echo x > "$H/dirty.txt"; echo y > "$H/Project1/dirty.txt"; echo z > "$H/Project1/more.txt"
+  check "Home dirty count excludes nested repos and wiki" test "$(dirty_of Home)" = 1
+  check "Project1 dirty count its own" test "$(dirty_of Project1)" = 2
+  check "wiki excluded from sweep" bash -c "! EM_CONFIG='$EM_CONFIG_DIR/config' bash '$SKILL/sweep.sh' | grep -q '^## em-wiki'"
+  unbase
+}
+
+ALL="basics q2 q3 q4 q5 q6 q7 q8 q12 q13 q20 q21 q22 q23 q25 q10 q16 q9 q11 q14 q15 q17 q18 q19 q24 q26 t1 t2 t3 t6 t7 t8 t9 t11 t12 t14 t15 t16 layout"
 for c in ${CASES:-$ALL}; do "case_$c"; done
 
 echo
