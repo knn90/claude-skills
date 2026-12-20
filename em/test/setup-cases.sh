@@ -513,7 +513,49 @@ case_q25() {
   unbase
 }
 
-ALL="q2 q3 q4 q5 q6 q7 q8 q12 q13 q23 q25 q10 q16 q9 q11 q14 q15 q17 q18 q19 q24 q26"
+review_line() { sed -n '/^== Review ==/,/^Will:/p' "$OUT" | grep -E "^  $1 "; }
+
+case_q20() {
+  new_case q20; base
+  D
+  check "first run: no old → new" bash -c "! sed -n '/^== Review ==/,/^Will:/p' '$OUT' | grep -q '→'"
+  unbase
+  EM_NAME=Other D
+  check "changed value shows old → new and from env" bash -c "[ \"\$(sed -n '/^== Review ==/,/^Will:/p' '$OUT' | grep '^  EM_NAME ')\" = '  EM_NAME           Tester → Other (from env)' ]"
+  check "unchanged saved value plain" bash -c "sed -n '/^== Review ==/,/^Will:/p' '$OUT' | grep '^  EM_WIKI_MODE ' | grep -qvE '→|env'"
+  T "Your name=Third" "Apply=yolo"
+  check "Apply? needs y or yes" out_has "cancelled, nothing written"
+  check "interactive change shows old → new without env mark" out_has "Other → Third"
+  check "cancelled: config unchanged" test "$(cfg EM_NAME)" = Other
+}
+
+case_q21() {
+  new_case q21; base
+  D
+  unbase
+  FAKE_GH_ACCOUNTS=other D
+  check "invalid saved value reported" out_has "EM_GH_DEFAULT: current value me can't be used"
+  check "invalid saved value stops --defaults" out_has "bad EM_GH_DEFAULT"
+  FAKE_GH_ACCOUNTS=other T "gh account=other" "Apply=y"
+  check "interactive: invalid saved value not offered" out_lacks "(logged in: other) [me]"
+  check "interactive: new answer applied" test "$(cfg EM_GH_DEFAULT)" = other
+  mv "$WS/em-wiki" "$WS/em-wiki-moved"; echo x > "$WS/em-wiki"
+  FAKE_GH_ACCOUNTS=other T "Wiki folder path=$WS/em-wiki-moved" "Apply=y"
+  check "interactive: invalid saved wiki path reported" out_has "EM_WIKI: current value $WS/em-wiki can't be used"
+  check "interactive: fixed path applied" test "$(cfg EM_WIKI)" = "$WS/em-wiki-moved"
+}
+
+case_q22() {
+  new_case q22; base
+  EM_GH_DEFAULT=zzz D
+  check "gh account not logged in refused" out_has "zzz is not a logged-in gh account (logged in: me)"
+  check "refused: nothing written" test ! -e "$EM_CONFIG_DIR"
+  FAKE_GH_ACCOUNTS="me work" EM_GH_DEFAULT=work D
+  check "any logged-in account accepted" test "$(cfg EM_GH_DEFAULT)" = work
+  unbase
+}
+
+ALL="q2 q3 q4 q5 q6 q7 q8 q12 q13 q20 q21 q22 q23 q25 q10 q16 q9 q11 q14 q15 q17 q18 q19 q24 q26"
 for c in ${CASES:-$ALL}; do "case_$c"; done
 
 echo

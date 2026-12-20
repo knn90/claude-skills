@@ -12,6 +12,8 @@ Needs a terminal, unless:
 --defaults  take the current value at every prompt and apply without asking
             (pre-set any value through the env vars below)
 Answers: blank keeps the current value. - clears it, on optional steps only (also as an env value: EM_IGNORE=-).
+A current value that no longer passes its check is reported and not offered (--defaults stops there).
+The review shows old → new for changed values and marks values that came from env vars.
 
 Writes rules.md, guard-patterns to $EM_CONFIG_DIR (default ~/.config/em), creates the wiki, tests its guard
 hook, and writes config there last: a run that stops before that leaves em not set up; re-run to finish.
@@ -45,7 +47,7 @@ If git has no user.name/email, asks for them and sets them in the wiki repo only
 
 == Projects ==  EM sweeps every git repo in the workspace; each repo is one project unless you say otherwise
   EM_GH_DEFAULT     gh account to use when a repo's owner isn't one of your logged-in accounts
-                    (optional only when gh has no logged-in accounts)
+                    (must be one of them; optional only when gh has no logged-in accounts)
   EM_PROJECT_GLOBS  optional. Does any repo hold several projects? Give their folders as globs (e.g. home/apps/*).
                     Leave empty if each repo is one project
   EM_IGNORE         optional. Projects EM should never touch (ids from `sweep.sh --list`; Learn/ covers everything under Learn)
@@ -186,11 +188,28 @@ accept() {
   esac
 }
 ask() {
-  local var="$1" kind="$2" prompt="$3" def="${4:-}" check="${5:-}" ans
+  local var="$1" kind="$2" prompt="$3" def="${4:-}" check="${5:-}" ans def_ok=0
   [ "$def" = - ] && def=""
+  if [ -n "$def" ] && [ -n "$check" ]; then
+    val="$def"
+    if $check 2>"$TMP/check.err"; then
+      def="$val"
+      def_ok=1
+    else
+      echo "  $var: current value $def can't be used:" >&2
+      cat "$TMP/check.err" >&2
+      [ "$DEFAULTS" = 1 ] && die "bad $var: $def"
+      def=""
+    fi
+  fi
   while :; do
     ans=""
     [ "$DEFAULTS" = 1 ] || read -r -p "$prompt$(hint "$kind" "$prompt" "$def"): " ans
+    if [ -z "$ans" ] && [ "$def_ok" = 1 ]; then
+      printf -v "$var" '%s' "$def"
+      return
+    fi
+    def_ok=0
     val="${ans:-$def}"
     if accept "$kind" && { [ -z "$check" ] || $check; }; then
       printf -v "$var" '%s' "$val"
@@ -203,7 +222,7 @@ confirm() {
   local ans=""
   [ "$DEFAULTS" = 1 ] && return 1
   read -r -p "$1 [y/N]: " ans
-  [[ "$ans" =~ ^[Yy] ]]
+  [[ "$ans" =~ ^([Yy]|[Yy][Ee][Ss])$ ]]
 }
 section() {
   echo
@@ -459,7 +478,8 @@ fi
 
 section "Projects" "EM sweeps every git repo in the workspace; each repo is one project unless you say otherwise."
 if [ -n "$accounts" ]; then gh_kind=req; else gh_kind=opt; fi
-ask EM_GH_DEFAULT "$gh_kind" "gh account to use when a repo's owner isn't one of your logged-in accounts (logged in: ${accounts:-none})" "${EM_GH_DEFAULT:-${accounts%% *}}"
+check_gh() { [ -z "$accounts" ] || in_words "$val" $accounts || complain "$val is not a logged-in gh account (logged in: $accounts)"; }
+ask EM_GH_DEFAULT "$gh_kind" "gh account to use when a repo's owner isn't one of your logged-in accounts (logged in: ${accounts:-none})" "${EM_GH_DEFAULT:-${accounts%% *}}" check_gh
 
 echo
 echo "Projects in $EM_WORKSPACE:"
@@ -555,7 +575,13 @@ rules_add=""
 for p in $EM_LOCAL_ONLY; do grep -qsxF -- "### $p" "$rules" || rules_add="$rules_add $p"; done
 
 section "Review"
-for v in $VARS; do printf '  %-17s %s\n' "$v" "${!v:-(none)}"; done
+for v in $VARS; do
+  shown="${!v:-(none)}"
+  old="$(eval "printf '%s' \"\$saved_$v\"")"
+  if [ -f "$CONFIG" ] && [ "$old" != "${!v}" ]; then shown="${old:-(none)} → $shown"; fi
+  if [ "$(eval "printf '%s' \"\$env_$v\"")" = 1 ]; then shown="$shown (from env)"; fi
+  printf '  %-17s %s\n' "$v" "$shown"
+done
 if [ -n "$warns" ]; then
   echo
   echo "Check:"
