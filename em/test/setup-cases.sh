@@ -346,7 +346,98 @@ case_q16() {
   unbase
 }
 
-ALL="q2 q3 q10 q16 q9 q11 q14 q15 q17 q18 q19 q24 q26"
+list() { EM_CONFIG="$EM_CONFIG_DIR/config" bash "$SKILL/sweep.sh" --list 2>&1; }
+claude_md_uses() { grep -qF "\`$2/" "$1/CLAUDE.md" && ! grep -qF "\`$3/" "$1/CLAUDE.md"; }
+not_listed() { ! list | grep -qx "$1"; }
+
+case_q4() {
+  new_case q4; base
+  D
+  local A="$WS/em-wiki" B="$WS/wiki-b" head
+  echo "# page" > "$A/page.md" && g "$A" add page.md && g "$A" commit -qm "ingest: page"
+  echo note > "$A/local/raw/n.md"
+  head="$(g "$A" rev-parse HEAD)"
+  EM_WIKI="$B" D
+  check "new path without remote copies old wiki with history (q4b)" test "$(g "$B" log -1 --format=%s 2>/dev/null)" = "ingest: page"
+  check "review says copy and old stays" out_has "copy the wiki $A → $B with its history"
+  check "review says local notes not copied, with command" out_has "is not copied; to bring it: cp -R"
+  check "copy has no origin pointing at old wiki" bash -c "! git -C '$B' remote get-url origin"
+  check "old wiki untouched" test "$(g "$A" rev-parse HEAD)" = "$head"
+  check "old wiki local notes still there" test -f "$A/local/raw/n.md"
+  check "config points at new wiki" test "$(cfg EM_WIKI)" = "$B"
+  check "old wiki not listed as a project (q12)" not_listed em-wiki
+  check "new wiki not listed as a project" not_listed wiki-b
+  unbase
+  new_case q4-remote; base
+  remote_wiki wiki
+  EM_WIKI_REMOTE=me/wiki D
+  echo "# local only" > "$WS/em-wiki/unpushed.md" && g "$WS/em-wiki" add -A && g "$WS/em-wiki" commit -qm unpushed
+  EM_WIKI="$WS/wiki-c" D
+  check "new path with remote clones the remote" test "$(g "$WS/wiki-c" remote get-url origin)" = https://github.com/me/wiki.git
+  check "remote clone lacks old wiki's unpushed commit" test ! -e "$WS/wiki-c/unpushed.md"
+  check "review says old wiki left in place" out_has "leave the old wiki at $WS/em-wiki in place"
+  unbase
+}
+
+case_q5() {
+  new_case q5; base
+  D
+  local W="$WS/em-wiki"
+  echo note > "$W/local/raw/n.md"
+  EM_LOCAL_DIR=work D
+  check "review offers the move" out_has "move $W/local/ → $W/work/"
+  check "notes moved" test -f "$W/work/raw/n.md"
+  check "old local dir gone" test ! -e "$W/local"
+  check ".gitignore updated" bash -c "grep -qx work/ '$W/.gitignore' && ! grep -qx local/ '$W/.gitignore'"
+  check "CLAUDE.md updated" claude_md_uses "$W" work local
+  check "em.localdir updated" test "$(g "$W" config em.localdir)" = work
+  check "rename committed, tree clean" clean_tree "$W"
+  T "subfolder=notes" "Move=n" "Apply=y"
+  check "declined move keeps old name" test "$(cfg EM_LOCAL_DIR)" = work
+  check "declined move creates nothing" test ! -e "$W/notes"
+  mkdir -p "$W/taken" && echo x > "$W/taken/x.md"
+  EM_LOCAL_DIR=taken D
+  check "rename onto existing folder refused" out_has "$W/taken already exists"
+  unbase
+  new_case q5-clone; base
+  remote_wiki wiki
+  EM_LOCAL_DIR=work D
+  EM_WIKI="$WS/w2" EM_WIKI_REMOTE=me/wiki D
+  check "cloned wiki's own local dir wins over saved one" test "$(cfg EM_LOCAL_DIR)" = local
+  check "cloned wiki's local dir is ignored" clean_tree "$WS/w2"
+  unbase
+}
+
+case_q6() {
+  new_case q6; base
+  EM_WIKI_MODE=folder EM_WIKI="$WS/alpha/notes" D
+  EM_WIKI_MODE=repo EM_WIKI="$WS/alpha/notes" D
+  check "folder → repo on existing wiki refused" out_has "is a folder-mode wiki inside $WS/alpha"
+  check "refusal explains manual steps" out_has "move it by hand"
+  check "refused: mode unchanged" test "$(cfg EM_WIKI_MODE)" = folder
+  check "refused: no nested repo created" test ! -e "$WS/alpha/notes/.git"
+  unbase
+  new_case q6-repo; base
+  D
+  EM_WIKI_MODE=folder D
+  check "repo → folder on existing wiki refused" out_has "is a repo-mode wiki"
+  check "refused: mode unchanged" test "$(cfg EM_WIKI_MODE)" = repo
+  unbase
+}
+
+case_q12() {
+  new_case q12; base
+  EM_PROJECT_GLOBS="home/apps/*" D
+  cp -R "$WS/em-wiki" "$WS/stray-wiki"
+  cp -R "$SKILL/wiki-template" "$WS/home/apps/old-wiki"
+  check "other em wiki repo in workspace skipped" not_listed stray-wiki
+  check "em wiki folder matching a glob skipped" not_listed home/apps/old-wiki
+  check "configured wiki skipped" not_listed em-wiki
+  check "real projects still listed" bash -c "EM_CONFIG='$EM_CONFIG_DIR/config' bash '$SKILL/sweep.sh' --list | grep -qx home/apps/shop"
+  unbase
+}
+
+ALL="q2 q3 q4 q5 q6 q12 q10 q16 q9 q11 q14 q15 q17 q18 q19 q24 q26"
 for c in ${CASES:-$ALL}; do "case_$c"; done
 
 echo

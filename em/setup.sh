@@ -27,6 +27,10 @@ If git has no user.name/email, asks for them and sets them in the wiki repo only
                     ~ and $HOME expand; a relative path is taken inside the workspace. Must be empty
                     (a .git without commits counts as empty) or an em wiki. A repo wiki inside another
                     repo is added to that repo's .git/info/exclude.
+                    Changed on re-run: the old wiki stays where it is (sweeps skip it); in repo mode the
+                    new path gets a clone of EM_WIKI_REMOTE, or without one a git clone of the old wiki.
+                    Its git-ignored local folder is not copied. A repo ↔ folder switch on an existing
+                    wiki is refused with the manual steps.
   EM_WIKI_REMOTE    optional, repo mode only. GitHub repo to back up the wiki (owner/repo or URL).
                     Cloned if the wiki folder is empty. - = keep the wiki only on this machine.
                     owner/repo needs a logged-in gh and becomes a URL by `gh config get git_protocol`;
@@ -35,7 +39,9 @@ If git has no user.name/email, asks for them and sets them in the wiki repo only
                     If the wiki still has an origin remote, the wizard asks to remove it;
                     --defaults keeps it and prints the command that removes it.
   EM_LOCAL_DIR      Name of a wiki subfolder that never leaves this machine (git-ignored), for work notes and daily plans
-                    (letters, digits, . _ -; not starting with .)
+                    (letters, digits, . _ -; not starting with .). Renamed on an existing wiki: the wizard
+                    offers to move the folder and update .gitignore, CLAUDE.md, index.md; no keeps the old name
+                    (--defaults moves).
 
 == Projects ==  EM sweeps every git repo in the workspace; each repo is one project unless you say otherwise
   EM_GH_DEFAULT     gh account to use when a repo's owner isn't one of your logged-in accounts
@@ -147,7 +153,8 @@ load_config() {
   [ -n "${EM_GUARD_EXTRA+x}" ] || EM_GUARD_EXTRA="$(legacy_guard_extra)"
   saved_guard="$EM_GUARD_EXTRA"
   for v in $VARS; do
-    eval "[ \"\$pre_$v\" = __unset__ ] || $v=\"\$pre_$v\""
+    eval "saved_$v=\${$v-}"
+    eval "env_$v=0; [ \"\$pre_$v\" = __unset__ ] || { $v=\"\$pre_$v\"; env_$v=1; }"
     eval "$v=\${$v-}"
   done
 }
@@ -212,14 +219,33 @@ nearest_existing() {
   while [ ! -e "$p" ] && [ ! -L "$p" ]; do p="$(dirname "$p")"; done
   printf '%s' "$p"
 }
+wiki_kind() {
+  local root
+  if [ -e "$1/.git" ]; then echo repo; return; fi
+  root="$(repo_root_of "$1")" || { echo none; return; }
+  if [ "$(git -C "$root" config em.wikidir || true)" = "${1#$root/}" ]; then echo folder; else echo none; fi
+}
 check_wiki() {
-  local root near
+  local root near kind
   val="$(abspath "$val" "$EM_WORKSPACE")"
   near="$(nearest_existing "$val")"
   if [ ! -d "$near" ]; then complain "$near is a file"; return; fi
   if [ ! -w "$near" ]; then complain "$near is not writable"; return; fi
   if [ -e "$val/.git" ] && ! is_empty_dir "$val" && ! is_wiki "$val"; then complain "$val has git history and is not an em wiki; pick another path"; return; fi
   if ! is_empty_dir "$val" && ! is_wiki "$val"; then complain "$val exists and is not an em wiki; pick another path"; return; fi
+  if is_wiki "$val"; then
+    kind="$(wiki_kind "$val")"
+    if [ "$EM_WIKI_MODE" = repo ] && [ "$kind" = folder ]; then
+      complain "$val is a folder-mode wiki inside $(repo_root_of "$val"); modes don't switch automatically."
+      complain "Pick an empty path for a new repo wiki, or move it by hand (mv it out of that repo, git init it) and re-run."
+      return 1
+    fi
+    if [ "$EM_WIKI_MODE" = folder ] && [ "$kind" = repo ]; then
+      complain "$val is a repo-mode wiki (its own git repo); modes don't switch automatically."
+      complain "Pick an empty folder inside a repo for a new folder wiki, or move it by hand (delete its .git and .githooks, mv it into the repo) and re-run."
+      return 1
+    fi
+  fi
   [ "$EM_WIKI_MODE" = folder ] || return 0
   root="$(repo_root_of "$val")" || { complain "$val is not inside a git repo"; return; }
   [ "$root" != "$val" ] || complain "pick a folder inside the repo, not its root"
@@ -274,6 +300,7 @@ check_remote() {
   fi
 }
 check_localdir() {
+  if [ -n "$wiki_local" ] && [ "$val" != "$wiki_local" ] && [ -e "$src/$val" ]; then complain "$EM_WIKI/$val already exists; pick another name"; return; fi
   case "$val" in
     .*|*[!A-Za-z0-9._-]*) complain "use letters, digits, . _ - only, not starting with . (like 'local' or 'work')" ;;
     [Rr][Aa][Ww]) complain "raw/ holds the wiki's shared sources; pick another name" ;;
@@ -330,11 +357,21 @@ if [ "$EM_WIKI_MODE" = repo ]; then wiki_prompt="Wiki folder path"; else wiki_pr
 ask EM_WIKI req "$wiki_prompt" "${EM_WIKI:-$EM_WORKSPACE/em-wiki}" check_wiki
 
 src="$EM_WIKI"
+copy_from=""
 origin=""
 remove_origin=0
 origin_switch=0
 if [ "$EM_WIKI_MODE" = repo ]; then
   ask EM_WIKI_REMOTE opt "GitHub repo to back up the wiki (owner/repo or URL). Cloned if the wiki folder is empty. - = keep the wiki only on this machine" "$EM_WIKI_REMOTE" check_remote
+  old_wiki="$saved_EM_WIKI"
+  if [ ! -d "$TMP/wiki" ] && [ -z "$EM_WIKI_REMOTE" ] && needs_clone && [ -n "$old_wiki" ] && [ "$old_wiki" != "$EM_WIKI" ] \
+    && [ "${saved_EM_WIKI_MODE:-repo}" = repo ] && is_wiki "$old_wiki" && git -C "$old_wiki" rev-parse -q --verify HEAD >/dev/null 2>&1; then
+    echo "  copying $old_wiki with its history ..."
+    git clone -q "$old_wiki" "$TMP/wiki" || die "could not copy $old_wiki"
+    old_origin="$(git -C "$old_wiki" remote get-url origin 2>/dev/null || true)"
+    if [ -n "$old_origin" ]; then git -C "$TMP/wiki" remote set-url origin "$old_origin"; else git -C "$TMP/wiki" remote remove origin; fi
+    copy_from="$old_wiki"
+  fi
   if [ -d "$TMP/wiki" ]; then src="$TMP/wiki"; fi
   if [ -e "$src/.git" ]; then origin="$(git -C "$src" remote get-url origin 2>/dev/null || true)"; fi
   if [ -n "$EM_WIKI_REMOTE" ] && [ -n "$origin" ] && [ "$(remote_key "$origin")" != "$(remote_key "$EM_WIKI_REMOTE")" ]; then origin_switch=1; fi
@@ -344,8 +381,23 @@ else
 fi
 if is_wiki "$src"; then new_wiki=0; else new_wiki=1; fi
 
-wiki_local="$(sed -nE 's#^([^.#!*][^/*]*)/$#\1#p' "$src/.gitignore" 2>/dev/null | head -1 || true)"
-ask EM_LOCAL_DIR req "Name of a wiki subfolder that never leaves this machine (git-ignored), for work notes and daily plans" "${EM_LOCAL_DIR:-${wiki_local:-local}}" check_localdir
+wiki_local=""
+if [ "$new_wiki" = 0 ]; then
+  wiki_local="$(sed -nE 's#^- `([A-Za-z0-9._-]+)/`: git-ignored.*#\1#p' "$src/CLAUDE.md" 2>/dev/null | head -1 || true)"
+  [ -n "$wiki_local" ] || [ "$EM_WIKI_MODE" != repo ] || wiki_local="$(git -C "$src" config em.localdir 2>/dev/null || true)"
+fi
+local_default="${wiki_local:-${saved_EM_LOCAL_DIR:-local}}"
+[ "$env_EM_LOCAL_DIR" = 0 ] || local_default="$EM_LOCAL_DIR"
+ask EM_LOCAL_DIR req "Name of a wiki subfolder that never leaves this machine (git-ignored), for work notes and daily plans" "$local_default" check_localdir
+local_move=""
+if [ -n "$wiki_local" ] && [ "$EM_LOCAL_DIR" != "$wiki_local" ]; then
+  if [ "$DEFAULTS" = 1 ] || confirm "Move $EM_WIKI/$wiki_local/ to $EM_WIKI/$EM_LOCAL_DIR/ and update .gitignore, CLAUDE.md, index.md? (no keeps $wiki_local)"; then
+    local_move="$wiki_local"
+  else
+    echo "  keeping $wiki_local"
+    EM_LOCAL_DIR="$wiki_local"
+  fi
+fi
 
 commit_folder=0
 if [ "$EM_WIKI_MODE" = folder ]; then
@@ -434,7 +486,14 @@ section "Review"
 for v in $VARS; do printf '  %-17s %s\n' "$v" "${!v:-(none)}"; done
 echo
 echo "Will:"
-[ -d "$TMP/wiki" ] && echo "  - clone $EM_WIKI_REMOTE into $EM_WIKI"
+if [ -n "$copy_from" ]; then
+  echo "  - copy the wiki $copy_from → $EM_WIKI with its history (git clone); $copy_from stays as it is"
+  [ -d "$copy_from/$EM_LOCAL_DIR" ] && echo "    its git-ignored $EM_LOCAL_DIR/ is not copied; to bring it: cp -R \"$copy_from/$EM_LOCAL_DIR/.\" \"$EM_WIKI/$EM_LOCAL_DIR/\""
+elif [ -d "$TMP/wiki" ]; then
+  echo "  - clone $EM_WIKI_REMOTE into $EM_WIKI"
+fi
+[ -z "$copy_from" ] && [ -n "$saved_EM_WIKI" ] && [ "$saved_EM_WIKI" != "$EM_WIKI" ] && [ -d "$saved_EM_WIKI" ] && echo "  - leave the old wiki at $saved_EM_WIKI in place (sweeps skip it)"
+[ -n "$local_move" ] && echo "  - move $EM_WIKI/$local_move/ → $EM_WIKI/$EM_LOCAL_DIR/; update .gitignore, CLAUDE.md, index.md, em.localdir$([ "$EM_WIKI_MODE" = folder ] && echo " (left uncommitted in $root)")"
 if [ "$new_wiki" = 1 ]; then echo "  - create the wiki at $EM_WIKI"; else echo "  - reuse the wiki at $EM_WIKI"; fi
 if [ "$EM_WIKI_MODE" = repo ]; then
   [ -e "$src/.git" ] || echo "  - make $EM_WIKI a git repo"
@@ -468,7 +527,7 @@ if [ -d "$TMP/wiki" ]; then
   mkdir -p "$(dirname "$EM_WIKI")"
   if [ -d "$EM_WIKI" ]; then rm -rf "$EM_WIKI/.git" "$EM_WIKI/.DS_Store"; rmdir "$EM_WIKI"; fi
   mv "$TMP/wiki" "$EM_WIKI"
-  echo "Cloned wiki from $EM_WIKI_REMOTE"
+  if [ -n "$copy_from" ]; then echo "Copied wiki from $copy_from"; else echo "Cloned wiki from $EM_WIKI_REMOTE"; fi
 fi
 
 [ -f "$GUARD" ] || echo "# one extended regex per line; wiki commits matching any are rejected" > "$GUARD"
@@ -489,6 +548,14 @@ else
   mkdir -p "$EM_WIKI"
   cp -R "$SKILL/wiki-template/." "$EM_WIKI/"
   for f in CLAUDE.md index.md .gitignore; do sedi "s#local/#$EM_LOCAL_DIR/#g" "$EM_WIKI/$f"; done
+fi
+if [ -n "$local_move" ]; then
+  [ ! -e "$EM_WIKI/$local_move" ] || mv "$EM_WIKI/$local_move" "$EM_WIKI/$EM_LOCAL_DIR"
+  old_re="$(printf '%s' "$local_move" | sed 's/[.]/[.]/g')"
+  if grep -qx "$old_re/" "$EM_WIKI/.gitignore" 2>/dev/null; then sedi "s#^$old_re/\$#$EM_LOCAL_DIR/#" "$EM_WIKI/.gitignore"
+  else echo "$EM_LOCAL_DIR/" >> "$EM_WIKI/.gitignore"; fi
+  for f in CLAUDE.md index.md; do [ ! -f "$EM_WIKI/$f" ] || sedi "s#\([\`[]\)$old_re/#\1$EM_LOCAL_DIR/#g" "$EM_WIKI/$f"; done
+  echo "Moved local dir $local_move/ → $EM_LOCAL_DIR/"
 fi
 mkdir -p "$EM_WIKI/$EM_LOCAL_DIR/raw" "$EM_WIKI/$EM_LOCAL_DIR/days"
 [ -f "$EM_WIKI/$EM_LOCAL_DIR/index.md" ] || echo "# Local index" > "$EM_WIKI/$EM_LOCAL_DIR/index.md"
@@ -539,6 +606,8 @@ if [ "$EM_WIKI_MODE" = repo ]; then
   if ! git -C "$root" rev-parse -q --verify HEAD >/dev/null; then
     { git -C "$root" add -A && git -C "$root" commit -qm "init: em wiki"; } || die "wiki commit failed (see above)"
     echo "Committed the wiki at $root"
+  elif [ -n "$local_move" ] && [ -n "$(git -C "$root" status --porcelain -- .gitignore CLAUDE.md index.md)" ]; then
+    git -C "$root" commit -qm "setup: local dir $local_move/ → $EM_LOCAL_DIR/" -- .gitignore CLAUDE.md index.md || die "local dir commit failed (see above)"
   fi
 elif [ "$commit_folder" = 1 ]; then
   { git -C "$root" add -- "$rel" && git -C "$root" commit -qm "init: em wiki" -- "$rel"; } || die "wiki folder commit failed (see above)"
