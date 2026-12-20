@@ -117,7 +117,7 @@ new_case() {
   mkrepo "$WS/home"
 }
 rc=0
-S() { (cd "$WS" && bash "$SKILL/setup.sh" "$@") > "$OUT" 2>&1; rc=$?; }
+S() { (cd "${RUN_DIR:-$WS}" && bash "$SKILL/setup.sh" "$@") > "$OUT" 2>&1; rc=$?; }
 D() { S --defaults; }
 T() { local IFS=$'\x1f'; (cd "$WS" && ANS="$*" SETUP="$SKILL/setup.sh" expect "$BOX/drive.exp") > "$OUT" 2>&1; rc=$?; }
 base() { export EM_NAME=Tester EM_WORKSPACE="$WS" EM_WIKI="$WS/em-wiki" EM_GH_DEFAULT=me; }
@@ -126,6 +126,15 @@ cfg() { (. "$EM_CONFIG_DIR/config" && eval "printf '%s' \"\${$1}\""); }
 rc_is() { [ "$rc" = "$1" ]; }
 committed() { g "$1" rev-parse -q --verify HEAD; }
 clean_tree() { [ -z "$(g "$1" status --porcelain)" ]; }
+remote_wiki() {
+  local r="$BOX/gh/me/$1.git" t="$BOX/tmp/rw-$1"
+  [ -d "$r" ] && return 0
+  bare "$r"
+  git clone -q "$r" "$t" 2>/dev/null
+  cp -R "$SKILL/wiki-template/." "$t/"
+  g "$t" add -A && g "$t" commit -qm "init: em wiki" && g "$t" push -q origin HEAD:main 2>/dev/null
+  rm -rf "$t"
+}
 fake_skill() {
   local d="$BOX/skill-$1"
   rm -rf "$d"; cp -R "$SKILL" "$d"
@@ -219,7 +228,76 @@ case_q26() {
   unbase
 }
 
-ALL="q2 q9 q11 q14 q19 q26"
+case_q15() {
+  new_case q15; base
+  git clone -q "$WS/alpha" "$WS/used"
+  rm "$WS/used/README.md"
+  remote_wiki wiki
+  EM_WIKI="$WS/used" EM_WIKI_REMOTE=me/wiki D
+  check "folder with git history refused" out_has "has git history and is not an em wiki"
+  check "refused: nothing written" test ! -e "$EM_CONFIG_DIR/config"
+  mkdir -p "$WS/ds" && touch "$WS/ds/.DS_Store"
+  EM_WIKI="$WS/ds" D
+  check "folder with only .DS_Store counts as empty" grep -qs '^# EM wiki schema' "$WS/ds/CLAUDE.md"
+  new_case q15-emptygit; base
+  mkdir -p "$WS/eg" && g "$WS/eg" init -q
+  remote_wiki wiki
+  EM_WIKI="$WS/eg" EM_WIKI_REMOTE=me/wiki D
+  check "folder with commit-less .git gets the remote cloned" test "$(g "$WS/eg" remote get-url origin)" = https://github.com/me/wiki.git
+  check "cloned history kept" test "$(g "$WS/eg" log -1 --format=%s)" = "init: em wiki"
+  unbase
+}
+
+case_q17() {
+  new_case q17; base
+  EM_WIKI='$HOME/w1' D
+  check '$HOME expanded' test -f "$HOME/w1/CLAUDE.md"
+  new_case q17-tilde; base
+  EM_WIKI='~/w2' D
+  check '~ expanded' test -f "$HOME/w2/CLAUDE.md"
+  new_case q17-rel; base
+  RUN_DIR="$C" EM_WIKI=notes/wiki D
+  check "relative wiki path resolved against workspace" test -f "$WS/notes/wiki/CLAUDE.md"
+  new_case q17-file; base
+  echo x > "$C/afile"
+  EM_WIKI="$C/afile/sub" D
+  check "path through a file refused during ask" out_has "$C/afile is a file"
+  check "refused: nothing written" test ! -e "$EM_CONFIG_DIR"
+  new_case q17-ro; base
+  mkdir -p "$C/ro" && chmod 555 "$C/ro"
+  EM_WIKI="$C/ro/w" D
+  check "unwritable parent refused during ask" out_has "$C/ro is not writable"
+  chmod 755 "$C/ro"
+  unbase
+}
+
+case_q18() {
+  new_case q18; base
+  EM_WIKI="$WS/alpha/w8" D
+  check "repo wiki inside a repo allowed" rc_is 0
+  check "review says it excludes the wiki" out_has "add /w8/ to $WS/alpha/.git/info/exclude"
+  check "outer repo excludes the wiki" grep -qx /w8/ "$WS/alpha/.git/info/exclude"
+  check "outer repo sees no untracked wiki" clean_tree "$WS/alpha"
+  D
+  check "exclude line not duplicated on re-run" test "$(grep -cx /w8/ "$WS/alpha/.git/info/exclude")" = 1
+  unbase
+}
+
+case_q24() {
+  new_case q24; base
+  for bad in 'a&b' '.x' 'a#b' 'a/b' 'raw' 'a*'; do
+    EM_LOCAL_DIR="$bad" D
+    check "local dir '$bad' refused" out_has "bad EM_LOCAL_DIR"
+  done
+  check "refused: nothing written" test ! -e "$EM_CONFIG_DIR"
+  EM_LOCAL_DIR=my-notes_1.x D
+  check "local dir with . _ - accepted" rc_is 0
+  check "template gitignore uses it" grep -qx 'my-notes_1.x/' "$WS/em-wiki/.gitignore"
+  check "local dir is ignored" clean_tree "$WS/em-wiki"
+  unbase
+}
+
+ALL="q2 q9 q11 q14 q15 q17 q18 q19 q24 q26"
 for c in ${CASES:-$ALL}; do "case_$c"; done
 
 echo

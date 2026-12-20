@@ -24,11 +24,15 @@ If git has no user.name/email, asks for them and sets them in the wiki repo only
 == Wiki ==  EM keeps its memory in a markdown wiki
   EM_WIKI_MODE      Where should it live? repo = its own git repo, folder = a folder inside a repo you already have
   EM_WIKI           Wiki folder path (repo) / Wiki folder, inside an existing repo (folder)
+                    ~ and $HOME expand; a relative path is taken inside the workspace. Must be empty
+                    (a .git without commits counts as empty) or an em wiki. A repo wiki inside another
+                    repo is added to that repo's .git/info/exclude.
   EM_WIKI_REMOTE    optional, repo mode only. GitHub repo to back up the wiki (owner/repo or URL).
                     Cloned if the wiki folder is empty. - = keep the wiki only on this machine.
                     If the wiki still has an origin remote, the wizard asks to remove it;
                     --defaults keeps it and prints the command that removes it.
   EM_LOCAL_DIR      Name of a wiki subfolder that never leaves this machine (git-ignored), for work notes and daily plans
+                    (letters, digits, . _ -; not starting with .)
 
 == Projects ==  EM sweeps every git repo in the workspace; each repo is one project unless you say otherwise
   EM_GH_DEFAULT     gh account to use when a repo's owner isn't one of your logged-in accounts
@@ -91,7 +95,10 @@ trap on_signal INT TERM
 die() { echo "setup: $*" >&2; exit 1; }
 complain() { echo "  $*" >&2; return 1; }
 is_wiki() { grep -qs '^# EM wiki schema' "$1/CLAUDE.md"; }
-is_empty_dir() { [ -z "$(ls -A "$1" 2>/dev/null | grep -vx .git)" ]; }
+is_empty_dir() {
+  [ -z "$(ls -A "$1" 2>/dev/null | grep -vx -e .git -e .DS_Store)" ] || return 1
+  [ ! -e "$1/.git" ] || ! git -C "$1" rev-parse -q --verify HEAD >/dev/null 2>&1
+}
 git_dirs() { find "$1" -maxdepth 4 -name .git \( -type d -o -type f \) -not -path '*/node_modules/*' 2>/dev/null; }
 guard_word() { basename "$1" | sed 's/[.[\*^$()+?{|]/\\&/g'; }
 has_guard() { grep -qsxF -- "$1" "$GUARD"; }
@@ -99,9 +106,18 @@ in_words() { local x="$1" w; shift; for w in "$@"; do [ "$w" = "$x" ] && return 
 shq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 sedi() { sed -i.bak "$1" "$2" && rm "$2.bak"; }
 
+expand_home() {
+  case "$1" in
+    "~"|"~/"*) printf '%s%s' "$HOME" "${1#\~}" ;;
+    '$HOME'|'$HOME/'*) printf '%s%s' "$HOME" "${1#\$HOME}" ;;
+    '${HOME}'|'${HOME}/'*) printf '%s%s' "$HOME" "${1#\$\{HOME\}}" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
 abspath() {
-  local p="${1/#\~/$HOME}" tail="" top
-  case "$p" in /*) ;; *) p="$PWD/$p" ;; esac
+  local p tail="" top
+  p="$(expand_home "$1")"
+  case "$p" in /*) ;; *) p="$2/$p" ;; esac
   while [ "$p" != / ] && [ "${p%/}" != "$p" ]; do p="${p%/}"; done
   while [ ! -d "$p" ]; do tail="/${p##*/}$tail"; p="${p%/*}"; [ -n "$p" ] || p=/; done
   top="$(cd "$p" && pwd -P)"
@@ -179,7 +195,7 @@ section() {
 }
 
 check_workspace() {
-  val="${val/#\~/$HOME}"
+  val="$(expand_home "$val")"
   [ -d "$val" ] || { complain "$val does not exist"; return; }
   [ -n "$(git_dirs "$val" | head -1)" ] || { complain "no git repos within 4 levels of $val; pick the folder that contains your repos"; return; }
   val="$(cd "$val" && pwd -P)"
@@ -188,16 +204,24 @@ check_mode() {
   val="$(printf '%s' "$val" | tr '[:upper:]' '[:lower:]')"
   case "$val" in repo|folder) ;; *) complain "answer repo or folder" ;; esac
 }
+nearest_existing() {
+  local p="$1"
+  while [ ! -e "$p" ] && [ ! -L "$p" ]; do p="$(dirname "$p")"; done
+  printf '%s' "$p"
+}
 check_wiki() {
-  local root
-  val="$(abspath "$val")"
-  if [ -e "$val" ] && [ ! -d "$val" ]; then complain "$val is a file"; return; fi
+  local root near
+  val="$(abspath "$val" "$EM_WORKSPACE")"
+  near="$(nearest_existing "$val")"
+  if [ ! -d "$near" ]; then complain "$near is a file"; return; fi
+  if [ ! -w "$near" ]; then complain "$near is not writable"; return; fi
+  if [ -e "$val/.git" ] && ! is_empty_dir "$val" && ! is_wiki "$val"; then complain "$val has git history and is not an em wiki; pick another path"; return; fi
   if ! is_empty_dir "$val" && ! is_wiki "$val"; then complain "$val exists and is not an em wiki; pick another path"; return; fi
   [ "$EM_WIKI_MODE" = folder ] || return 0
   root="$(repo_root_of "$val")" || { complain "$val is not inside a git repo"; return; }
   [ "$root" != "$val" ] || complain "pick a folder inside the repo, not its root"
 }
-needs_clone() { [ ! -e "$EM_WIKI" ] || [ -z "$(ls -A "$EM_WIKI")" ]; }
+needs_clone() { [ ! -e "$EM_WIKI" ] || is_empty_dir "$EM_WIKI"; }
 check_remote() {
   rm -rf "$TMP/wiki"
   case "$val" in *[[:space:]]*) complain "a remote has no spaces"; return ;; esac
@@ -213,7 +237,10 @@ check_remote() {
   fi
 }
 check_localdir() {
-  case "$val" in */*|.*|*[[:space:]]*) complain "must be a plain folder name like 'local' or 'work'" ;; esac
+  case "$val" in
+    .*|*[!A-Za-z0-9._-]*) complain "use letters, digits, . _ - only, not starting with . (like 'local' or 'work')" ;;
+    [Rr][Aa][Ww]) complain "raw/ holds the wiki's shared sources; pick another name" ;;
+  esac
 }
 check_guard() {
   local w
@@ -338,6 +365,19 @@ for w in $saved_guard; do
   in_words "$w" $EM_GUARD_EXTRA $private_words || ! has_guard "$w" || guard_drop="$guard_drop $w"
 done
 
+outer=""
+outer_exclude=""
+outer_line=""
+if [ "$EM_WIKI_MODE" = repo ]; then
+  outer="$(repo_root_of "$(dirname "$EM_WIKI")" || true)"
+  if [ -n "$outer" ]; then
+    outer_exclude="$(git -C "$outer" rev-parse --git-path info/exclude)"
+    case "$outer_exclude" in /*) ;; *) outer_exclude="$outer/$outer_exclude" ;; esac
+    outer_line="/${EM_WIKI#$outer/}/"
+    if grep -qsxF -- "$outer_line" "$outer_exclude"; then outer=""; fi
+  fi
+fi
+
 hooks=""
 if [ "$EM_WIKI_MODE" = folder ]; then
   hooks="$(cd "$root" && git rev-parse --git-path hooks)"
@@ -358,6 +398,7 @@ echo "Will:"
 if [ "$new_wiki" = 1 ]; then echo "  - create the wiki at $EM_WIKI"; else echo "  - reuse the wiki at $EM_WIKI"; fi
 if [ "$EM_WIKI_MODE" = repo ]; then
   [ -e "$src/.git" ] || echo "  - make $EM_WIKI a git repo"
+  [ -n "$outer" ] && echo "  - add $outer_line to $outer_exclude (the wiki repo sits inside the repo $outer)"
   [ -n "$EM_WIKI_REMOTE" ] && [ -z "$origin" ] && echo "  - add remote origin $EM_WIKI_REMOTE"
   [ "$remove_origin" = 1 ] && echo "  - remove remote origin ($origin)"
   [ -z "$EM_WIKI_REMOTE" ] && [ -n "$origin" ] && [ "$remove_origin" = 0 ] && echo "  - keep remote origin ($origin); to detach: $detach"
@@ -384,7 +425,7 @@ applying=1
 mkdir -p "$DIR"
 if [ -d "$TMP/wiki" ]; then
   mkdir -p "$(dirname "$EM_WIKI")"
-  rmdir "$EM_WIKI" 2>/dev/null || true
+  if [ -d "$EM_WIKI" ]; then rm -rf "$EM_WIKI/.git" "$EM_WIKI/.DS_Store"; rmdir "$EM_WIKI"; fi
   mv "$TMP/wiki" "$EM_WIKI"
   echo "Cloned wiki from $EM_WIKI_REMOTE"
 fi
@@ -413,6 +454,10 @@ mkdir -p "$EM_WIKI/$EM_LOCAL_DIR/raw" "$EM_WIKI/$EM_LOCAL_DIR/days"
 
 if [ "$EM_WIKI_MODE" = repo ]; then
   [ -e "$root/.git" ] || git -C "$root" init -q
+  if [ -n "$outer" ]; then
+    mkdir -p "$(dirname "$outer_exclude")"
+    echo "$outer_line" >> "$outer_exclude"
+  fi
   if [ ! -x "$root/.githooks/pre-commit" ]; then
     mkdir -p "$root/.githooks"
     cp "$SKILL/wiki-template/.githooks/pre-commit" "$root/.githooks/pre-commit"
