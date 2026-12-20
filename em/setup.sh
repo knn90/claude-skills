@@ -29,6 +29,9 @@ If git has no user.name/email, asks for them and sets them in the wiki repo only
                     repo is added to that repo's .git/info/exclude.
   EM_WIKI_REMOTE    optional, repo mode only. GitHub repo to back up the wiki (owner/repo or URL).
                     Cloned if the wiki folder is empty. - = keep the wiki only on this machine.
+                    owner/repo needs a logged-in gh and becomes a URL by `gh config get git_protocol`;
+                    without gh give a full URL. Trailing .git is dropped, a missing https:// added.
+                    A different remote than the wiki's origin switches origin (review shows old → new).
                     If the wiki still has an origin remote, the wizard asks to remove it;
                     --defaults keeps it and prints the command that removes it.
   EM_LOCAL_DIR      Name of a wiki subfolder that never leaves this machine (git-ignored), for work notes and daily plans
@@ -222,15 +225,49 @@ check_wiki() {
   [ "$root" != "$val" ] || complain "pick a folder inside the repo, not its root"
 }
 needs_clone() { [ ! -e "$EM_WIKI" ] || is_empty_dir "$EM_WIKI"; }
+is_slug() { printf '%s' "$1" | grep -qE '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'; }
+norm_remote() {
+  local v="$1"
+  case "$v" in
+    /*|.*|file://*) ;;
+    "~"*|'$HOME'*|'${HOME}'*) v="$(expand_home "$v")" ;;
+    *://*) v="${v%/}"; v="${v%.git}" ;;
+    *@*:*) v="${v%.git}" ;;
+    */*/*) v="${v%/}"; v="https://${v%.git}" ;;
+    *) v="${v%.git}" ;;
+  esac
+  printf '%s' "$v"
+}
+remote_url() {
+  if ! is_slug "$1"; then printf '%s' "$1"
+  elif [ "$(gh config get git_protocol 2>/dev/null || true)" = ssh ]; then printf 'git@github.com:%s.git' "$1"
+  else printf 'https://github.com/%s.git' "$1"; fi
+}
+remote_key() {
+  local u="${1%/}"
+  u="${u%.git}"
+  if is_slug "$u"; then printf 'github:%s' "$u" | tr '[:upper:]' '[:lower:]'; return; fi
+  case "$u" in
+    git@github.com:*|git@github-*:*|ssh://git@github.com/*|https://github.com/*|http://github.com/*)
+      printf 'github:%s' "$(printf '%s' "$u" | sed -E 's#.*[:/]([^/:]+/[^/]+)$#\1#')" | tr '[:upper:]' '[:lower:]' ;;
+    *) printf '%s' "$u" ;;
+  esac
+}
 check_remote() {
   rm -rf "$TMP/wiki"
   case "$val" in *[[:space:]]*) complain "a remote has no spaces"; return ;; esac
-  [ -n "$val" ] && needs_clone || return 0
+  [ -n "$val" ] || return 0
+  val="$(norm_remote "$val")"
+  if is_slug "$val" && [ -z "$accounts" ]; then
+    if command -v gh >/dev/null 2>&1; then complain "owner/repo needs gh, which has no logged-in account (gh auth login); or give a full URL like https://github.com/$val"
+    else complain "owner/repo needs gh, which is not installed; give a full URL like https://github.com/$val"; fi
+    return
+  fi
+  needs_clone || return 0
   echo "  cloning $val ..."
-  case "$val" in
-    *:*|/*|.*) git clone -q "$val" "$TMP/wiki" ;;
-    *) gh repo clone "$val" "$TMP/wiki" -- -q ;;
-  esac || { rm -rf "$TMP/wiki"; complain "could not clone $val"; return; }
+  if is_slug "$val"; then gh repo clone "$val" "$TMP/wiki" -- -q
+  else git clone -q "$val" "$TMP/wiki"
+  fi || { rm -rf "$TMP/wiki"; complain "could not clone $val"; return; }
   if ! is_empty_dir "$TMP/wiki" && ! is_wiki "$TMP/wiki"; then
     rm -rf "$TMP/wiki"
     complain "$val is not an em wiki"
@@ -278,6 +315,8 @@ guard_suggestions() {
     | while read -r w; do in_words "$w" $EM_GUARD_EXTRA || echo "$w"; done | paste -sd ' ' - || true
 }
 
+accounts="$(gh auth status 2>/dev/null | sed -nE 's/.*account ([^ ]+).*/\1/p' | paste -sd ' ' - || true)"
+
 section "You" "Who EM works for and where your code lives."
 ask EM_NAME req "Your name (EM uses it in plans and notes)" "${EM_NAME:-$(id -un)}"
 ws_default="$PWD"
@@ -293,10 +332,12 @@ ask EM_WIKI req "$wiki_prompt" "${EM_WIKI:-$EM_WORKSPACE/em-wiki}" check_wiki
 src="$EM_WIKI"
 origin=""
 remove_origin=0
+origin_switch=0
 if [ "$EM_WIKI_MODE" = repo ]; then
   ask EM_WIKI_REMOTE opt "GitHub repo to back up the wiki (owner/repo or URL). Cloned if the wiki folder is empty. - = keep the wiki only on this machine" "$EM_WIKI_REMOTE" check_remote
   if [ -d "$TMP/wiki" ]; then src="$TMP/wiki"; fi
   if [ -e "$src/.git" ]; then origin="$(git -C "$src" remote get-url origin 2>/dev/null || true)"; fi
+  if [ -n "$EM_WIKI_REMOTE" ] && [ -n "$origin" ] && [ "$(remote_key "$origin")" != "$(remote_key "$EM_WIKI_REMOTE")" ]; then origin_switch=1; fi
   if [ -z "$EM_WIKI_REMOTE" ] && [ -n "$origin" ] && confirm "The wiki still has remote origin ($origin). Remove it?"; then remove_origin=1; fi
 else
   EM_WIKI_REMOTE=""
@@ -328,7 +369,6 @@ if [ -z "$(git -C "$id_dir" config user.email || true)" ]; then
 fi
 
 section "Projects" "EM sweeps every git repo in the workspace; each repo is one project unless you say otherwise."
-accounts="$(gh auth status 2>/dev/null | sed -nE 's/.*account ([^ ]+).*/\1/p' | paste -sd ' ' - || true)"
 if [ -n "$accounts" ]; then gh_kind=req; else gh_kind=opt; fi
 ask EM_GH_DEFAULT "$gh_kind" "gh account to use when a repo's owner isn't one of your logged-in accounts (logged in: ${accounts:-none})" "${EM_GH_DEFAULT:-${accounts%% *}}"
 
@@ -399,7 +439,8 @@ if [ "$new_wiki" = 1 ]; then echo "  - create the wiki at $EM_WIKI"; else echo "
 if [ "$EM_WIKI_MODE" = repo ]; then
   [ -e "$src/.git" ] || echo "  - make $EM_WIKI a git repo"
   [ -n "$outer" ] && echo "  - add $outer_line to $outer_exclude (the wiki repo sits inside the repo $outer)"
-  [ -n "$EM_WIKI_REMOTE" ] && [ -z "$origin" ] && echo "  - add remote origin $EM_WIKI_REMOTE"
+  [ -n "$EM_WIKI_REMOTE" ] && [ -z "$origin" ] && echo "  - add remote origin $(remote_url "$EM_WIKI_REMOTE")"
+  [ "$origin_switch" = 1 ] && echo "  - switch remote origin $origin → $(remote_url "$EM_WIKI_REMOTE")"
   [ "$remove_origin" = 1 ] && echo "  - remove remote origin ($origin)"
   [ -z "$EM_WIKI_REMOTE" ] && [ -n "$origin" ] && [ "$remove_origin" = 0 ] && echo "  - keep remote origin ($origin); to detach: $detach"
   if [ ! -e "$src/.git" ] || ! git -C "$src" rev-parse -q --verify HEAD >/dev/null; then echo "  - commit the wiki (it has no commits yet)"; fi
@@ -484,8 +525,10 @@ fi
 
 if [ "$EM_WIKI_MODE" = repo ]; then
   if [ -n "$EM_WIKI_REMOTE" ] && [ -z "$origin" ]; then
-    case "$EM_WIKI_REMOTE" in *:*|/*|.*) url="$EM_WIKI_REMOTE" ;; *) url="git@github.com:$EM_WIKI_REMOTE.git" ;; esac
-    git -C "$root" remote add origin "$url"
+    git -C "$root" remote add origin "$(remote_url "$EM_WIKI_REMOTE")"
+  elif [ "$origin_switch" = 1 ]; then
+    git -C "$root" remote set-url origin "$(remote_url "$EM_WIKI_REMOTE")"
+    echo "Switched wiki remote origin: $origin → $(remote_url "$EM_WIKI_REMOTE")"
   fi
   if [ "$remove_origin" = 1 ]; then
     git -C "$root" remote remove origin
@@ -534,6 +577,6 @@ Done.
 Shell function:   em() { cd "$EM_WORKSPACE" && claude --resume em "\$@"; }
 First session:    cd "$EM_WORKSPACE" && claude -n em, then /em
 EOF
-if [ "$EM_WIKI_MODE" = repo ] && [ -n "$EM_WIKI_REMOTE" ] && [ "$new_wiki" = 1 ]; then
+if [ "$EM_WIKI_MODE" = repo ] && [ -n "$EM_WIKI_REMOTE" ] && { [ "$new_wiki" = 1 ] || [ -z "$origin" ] || [ "$origin_switch" = 1 ]; }; then
   echo "Publish wiki:     git -C \"$EM_WIKI\" push -u origin HEAD"
 fi

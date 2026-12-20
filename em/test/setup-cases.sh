@@ -297,7 +297,56 @@ case_q24() {
   unbase
 }
 
-ALL="q2 q9 q11 q14 q15 q17 q18 q19 q24 q26"
+case_q3() {
+  new_case q3; base
+  remote_wiki wiki; remote_wiki other
+  EM_WIKI_REMOTE=me/wiki D
+  check "first run clones the remote" test "$(g "$WS/em-wiki" remote get-url origin)" = https://github.com/me/wiki.git
+  T "GitHub repo=me/other" "Apply=n"
+  check "review shows origin A → B" out_has "switch remote origin https://github.com/me/wiki.git → https://github.com/me/other.git"
+  check "declined: origin unchanged" test "$(g "$WS/em-wiki" remote get-url origin)" = https://github.com/me/wiki.git
+  EM_WIKI_REMOTE=me/other D
+  check "apply switches origin" test "$(g "$WS/em-wiki" remote get-url origin)" = https://github.com/me/other.git
+  check "config saves new remote" test "$(cfg EM_WIKI_REMOTE)" = me/other
+  check "push hint after switch" out_has "push -u origin HEAD"
+  EM_WIKI_REMOTE=https://github.com/me/other.git D
+  check "same repo as URL: no switch" out_lacks "switch remote origin"
+  unbase
+}
+
+case_q10() {
+  new_case q10; base
+  remote_wiki wiki
+  FAKE_GH_ACCOUNTS="" EM_WIKI_REMOTE=me/wiki D
+  check "gh logged out: owner/repo refused with reason" out_has "needs gh, which has no logged-in account"
+  check "gh logged out: nothing written" test ! -e "$EM_CONFIG_DIR"
+  PATH="/usr/bin:/bin:/usr/sbin:/sbin" EM_WIKI_REMOTE=me/wiki D
+  check "gh missing: owner/repo refused with reason" out_has "needs gh, which is not installed"
+  PATH="/usr/bin:/bin:/usr/sbin:/sbin" EM_WIKI_REMOTE="$BOX/gh/me/wiki.git" D
+  check "gh missing: full URL accepted and cloned" test "$(g "$WS/em-wiki" log -1 --format=%s)" = "init: em wiki"
+  unbase
+}
+
+case_q16() {
+  new_case q16; base
+  D
+  FAKE_GH_PROTOCOL=ssh EM_WIKI_REMOTE=me/wiki.git D
+  check "trailing .git stripped in config" test "$(cfg EM_WIKI_REMOTE)" = me/wiki
+  check "owner/repo origin uses gh git_protocol (ssh)" test "$(g "$WS/em-wiki" remote get-url origin)" = git@github.com:me/wiki.git
+  new_case q16-https; base
+  D
+  EM_WIKI_REMOTE=me/wiki D
+  check "owner/repo origin uses gh git_protocol (https)" test "$(g "$WS/em-wiki" remote get-url origin)" = https://github.com/me/wiki.git
+  check "push hint after origin added to existing wiki" out_has "push -u origin HEAD"
+  new_case q16-scheme; base
+  D
+  EM_WIKI_REMOTE=github.com/me/wiki.git D
+  check "missing scheme gets https://" test "$(cfg EM_WIKI_REMOTE)" = https://github.com/me/wiki
+  check "origin is that URL" test "$(g "$WS/em-wiki" remote get-url origin)" = https://github.com/me/wiki
+  unbase
+}
+
+ALL="q2 q3 q10 q16 q9 q11 q14 q15 q17 q18 q19 q24 q26"
 for c in ${CASES:-$ALL}; do "case_$c"; done
 
 echo
