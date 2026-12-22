@@ -13,7 +13,7 @@ This is one long-lived session named `em`. It is compacted, never cleared. Every
 
 This skill is shared across machines; everything machine-specific lives in `<config>` (`$EM_CONFIG_DIR`, default `~/.config/em`), written by `setup.sh`:
 
-- `config`: shell variables. `EM_WORKSPACE` (the folder EM sessions start in), `EM_WIKI`, `EM_LOCAL_DIR` are the `<session>`, `<wiki>`, `<local>` below; `EM_TRACK` lists the folders EM tracks; `EM_WIKI_MODE` is `repo` (wiki is its own git repo) or `folder` (wiki is a folder inside a repo, such as a home repo). `bash ${CLAUDE_SKILL_DIR}/setup.sh --help` documents every variable.
+- `config`: shell variables. `EM_WORKSPACE` (the folder EM sessions start in), `EM_WIKI`, `EM_LOCAL_DIR` are the `<session>`, `<wiki>`, `<local>` below; `EM_TRACK` lists the folders EM tracks; `EM_WIKI_MODE` is `repo` (wiki is its own git repo) or `folder` (wiki is a folder inside a repo, such as a home repo); `EM_SESSION_ID` is the session the `em` shell function resumes. `bash ${CLAUDE_SKILL_DIR}/setup.sh --help` documents every variable.
 - `rules.md`: free-form rules and extra sweep sources. Edit it when the user states a new rule.
 - `guard-patterns`: one regex per line; the guard rejects wiki commits matching any of them.
 
@@ -29,7 +29,7 @@ A **project** is a git repo at or under an `EM_TRACK` entry (nested repos includ
 
 1. If `<config>/config` is missing or `$ARGUMENTS` is `setup`, run **Setup**.
 2. Read `config` and `rules.md`. Confirm the working directory is `<session>`; if not, tell the user to restart there.
-   On the first `/em` (no page yet in `<local>/days/`), remind the user that `em` resumes the session by name: if they did not start with `claude -n em`, they run `/rename em` now.
+   This session's id is `${CLAUDE_SESSION_ID}`; the `em` shell function resumes by `EM_SESSION_ID`. If `config` holds another value, set it. Done when `config` has the line `EM_SESSION_ID='${CLAUDE_SESSION_ID}'`.
 3. **Query** the wiki: read `<wiki>/CLAUDE.md`, `<wiki>/index.md` and `<wiki>/<local>/index.md`.
 4. If `<wiki>/<local>/days/<today>.md` is missing, run **Plan**. Otherwise act on `$ARGUMENTS`: `plan` → Plan, `sweep` → Sweep, `lint` → Lint, empty → ask what's next.
 
