@@ -28,6 +28,9 @@ Claude Code sets for SKILL.md.
                     relative to it, so changing it changes ids (the review warns). ~ and $HOME expand; a relative
                     path is taken from the current folder. Default: the current value; else the lowest folder
                     holding the EM_TRACK entries and the wiki; else the folder around the current repo.
+  EM_SESSION_ID     not asked. Id of the EM session, which em() resumes; while empty, em() resumes by the name em.
+                    The session saves its own id here on /em. Setup keeps the value; an em() in ~/.zshrc,
+                    ~/.bashrc or ~/.bash_profile that differs from the one setup prints is reported at the end.
 
 == Wiki ==  EM keeps its memory in a markdown wiki
   EM_WIKI_MODE      Where should it live? repo = its own git repo, folder = a folder inside a repo you already have
@@ -101,7 +104,7 @@ SKILL="$(cd "$(dirname "$0")" && pwd)"
 DIR="${EM_CONFIG_DIR:-$HOME/.config/em}"
 CONFIG="$DIR/config"
 GUARD="$DIR/guard-patterns"
-VARS="EM_NAME EM_WORKSPACE EM_WIKI_MODE EM_WIKI EM_WIKI_REMOTE EM_LOCAL_DIR EM_GH_DEFAULT EM_TRACK EM_IGNORE EM_LOCAL_ONLY EM_GUARD_EXTRA"
+VARS="EM_NAME EM_WORKSPACE EM_WIKI_MODE EM_WIKI EM_WIKI_REMOTE EM_LOCAL_DIR EM_GH_DEFAULT EM_TRACK EM_IGNORE EM_LOCAL_ONLY EM_GUARD_EXTRA EM_SESSION_ID"
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/em-setup.XXXXXX")"
 applying=0
@@ -862,6 +865,16 @@ write_config "$config_tmp"
 mv -f "$config_tmp" "$CONFIG"
 applying=0
 
+em_fn='em() { . "${EM_CONFIG_DIR:-$HOME/.config/em}/config" && cd "$EM_WORKSPACE" && claude --resume "${EM_SESSION_ID:-em}" "$@"; }'
+rc_note=""
+for f in "${ZDOTDIR:-$HOME}/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile"; do
+  while IFS=: read -r n line; do
+    line="$(sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' <<< "$line")"
+    if [ "$line" = "$em_fn" ]; then rc_note="$rc_note"$'\n'"                  already in $f:$n"
+    else rc_note="$rc_note"$'\n'"                  ! $f:$n has a different em(); replace that line with the one above:"$'\n'"                      $line"; fi
+  done < <(grep -nE '^[[:space:]]*(function[[:space:]]+)?em[[:space:]]*\(\)' "$f" 2>/dev/null || true)
+done
+
 cat <<EOF
 
 Done.
@@ -870,7 +883,7 @@ Done.
   guard patterns:  $GUARD
   wiki:            $EM_WIKI ($EM_WIKI_MODE mode${EM_WIKI_REMOTE:+, remote $EM_WIKI_REMOTE}, guard self-test passed)
 
-Shell function:   em() { cd "$EM_WORKSPACE" && claude --resume em "\$@"; }
+Shell function:   $em_fn$rc_note
 First session:    cd "$EM_WORKSPACE" && claude -n em, then /em
 EOF
 if [ "$EM_WIKI_MODE" = repo ] && [ -n "$EM_WIKI_REMOTE" ] && { [ "$new_wiki" = 1 ] || [ -z "$origin" ] || [ "$origin_switch" = 1 ]; }; then
