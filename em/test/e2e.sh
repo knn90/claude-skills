@@ -79,7 +79,11 @@ run() {
     --append-system-prompt "$HEADLESS" --no-session-persistence) > "$LOG/$name.txt" 2>&1
   echo "  exit $? (log: $LOG/$name.txt)"
 }
+cfg_id() { sed -n "s/^EM_SESSION_ID='\\(.*\\)'\$/\\1/p" "$CFG/config"; }
 run sweep "/em sweep"
+sweep_id="$(cfg_id)"
+other_id=00000000-0000-4000-8000-000000000000
+sed -i.bak "s/^EM_SESSION_ID=.*/EM_SESSION_ID='$other_id'/" "$CFG/config" && rm "$CFG/config.bak"
 run plan "/em plan"
 
 PASS=0; FAIL=0
@@ -91,6 +95,8 @@ report="$WIKI/local/raw/$TODAY-sweep.md"
 
 echo
 check "setup cloned the wiki from its remote" bash -c "[ \"\$(git -C '$WIKI' remote get-url origin)\" = '$REMOTE' ]"
+check "no id saved: the session saved its own" grep -qE '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' <<< "$sweep_id"
+check "another id saved: left as it is" test "$(cfg_id)" = "$other_id"
 check "sweep report at local/raw/$TODAY-sweep.md" test -s "$report"
 check "report covers home/apps/shop" grep -q "shop" "$report"
 check "report covers home/apps/acme-portal" grep -q "acme-portal" "$report"

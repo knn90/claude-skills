@@ -819,6 +819,7 @@ case_s1() {
   check "session folder changed: the same function follows it" em_runs "$C/ws2: --resume 1111-aaaa"
   rm -f "$HOME/.bashrc" "$BOX/bin/claude"
   check "SKILL.md: the session saves its own id" grep -qF "EM_SESSION_ID='\${CLAUDE_SESSION_ID}'" "$SKILL/SKILL.md"
+  check "SKILL.md: another saved id is not overwritten without a yes" grep -qF 'Another id: leave it' "$SKILL/SKILL.md"
   check "SKILL.md no longer relies on /rename" bash -c "! grep -q '/rename' '$SKILL/SKILL.md'"
 }
 
