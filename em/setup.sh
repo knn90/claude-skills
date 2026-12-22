@@ -4,12 +4,13 @@ set -f
 
 usage() {
   cat <<'EOF'
-usage: setup.sh [--defaults]
+usage: setup.sh [--defaults | --em-fn]
 
 Configures the em skill on this machine. Re-run any time; each prompt offers the current value.
 Asks everything first, shows a review, and writes nothing until you answer y to "Apply?".
 Needs a terminal, unless:
 --defaults  take the current value at every prompt and apply without asking
+--em-fn     print the em() shell function and exit
             (pre-set any value through the env vars below)
 Answers: blank keeps the current value. - clears it, on optional steps only (also as an env value: EM_IGNORE=-).
 A current value that no longer passes its check is reported and not offered (--defaults stops there).
@@ -91,9 +92,13 @@ are refused (lists are space-separated; rename the folder).
 EOF
 }
 
+em_fn='em() { local f="${EM_CONFIG_DIR:-$HOME/.config/em}/config" ws id; ws="$(. "$f" && printf %s "$EM_WORKSPACE")" && id="$(. "$f" && printf %s "$EM_SESSION_ID")" && [ -n "$ws" ] && cd "$ws" && claude --resume "${id:-em}" "$@"; }'
+em_def_re='^[[:space:]]*(function[[:space:]]+em([[:space:]]*\(\))?|em[[:space:]]*\(\))([[:space:]{]|$)'
+
 DEFAULTS=0
 case "${1:-}" in
   --defaults) DEFAULTS=1 ;;
+  --em-fn) printf '%s\n' "$em_fn"; exit 0 ;;
   -h|--help) usage; exit 0 ;;
   "") ;;
   *) usage >&2; exit 2 ;;
@@ -865,14 +870,16 @@ write_config "$config_tmp"
 mv -f "$config_tmp" "$CONFIG"
 applying=0
 
-em_fn='em() { . "${EM_CONFIG_DIR:-$HOME/.config/em}/config" && cd "$EM_WORKSPACE" && claude --resume "${EM_SESSION_ID:-em}" "$@"; }'
 rc_note=""
 for f in "${ZDOTDIR:-$HOME}/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile"; do
   while IFS=: read -r n line; do
     line="$(sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' <<< "$line")"
     if [ "$line" = "$em_fn" ]; then rc_note="$rc_note"$'\n'"                  already in $f:$n"
-    else rc_note="$rc_note"$'\n'"                  ! $f:$n has a different em(); replace that line with the one above:"$'\n'"                      $line"; fi
-  done < <(grep -nE '^[[:space:]]*(function[[:space:]]+)?em[[:space:]]*\(\)' "$f" 2>/dev/null || true)
+    else
+      what="that line"; case "$line" in *'{'*'}') ;; *) what="that em() definition (it starts there)" ;; esac
+      rc_note="$rc_note"$'\n'"                  ! $f:$n has a different em(); replace $what with the one above:"$'\n'"                      $line"
+    fi
+  done < <(grep -nE "$em_def_re" "$f" 2>/dev/null || true)
 done
 
 cat <<EOF
@@ -884,7 +891,7 @@ Done.
   wiki:            $EM_WIKI ($EM_WIKI_MODE mode${EM_WIKI_REMOTE:+, remote $EM_WIKI_REMOTE}, guard self-test passed)
 
 Shell function:   $em_fn$rc_note
-First session:    cd "$EM_WORKSPACE" && claude -n em, then /em
+First session:    cd "$EM_WORKSPACE" && claude, then /em (saves the session id em resumes)
 EOF
 if [ "$EM_WIKI_MODE" = repo ] && [ -n "$EM_WIKI_REMOTE" ] && { [ "$new_wiki" = 1 ] || [ -z "$origin" ] || [ "$origin_switch" = 1 ]; }; then
   echo "Publish wiki:     git -C \"$EM_WIKI\" push -u origin HEAD"

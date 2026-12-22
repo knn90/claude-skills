@@ -790,10 +790,15 @@ case_t16() {
 
 em_line() { tr -d '\r' < "$OUT" | sed -n 's/^Shell function:   //p'; }
 em_runs() { (unset EM_WORKSPACE; eval "$(em_line)"; cd /; em "${@:2}") 2>&1 | grep -qxF -- "$1"; }
+em_in() {
+  "$1" -c "unset EM_WORKSPACE EM_SESSION_ID ws id f; $(em_line)"'
+cd /; em "$@" > "$TMPDIR/em.out" 2>/dev/null; r=$?; [ $r = 0 ] || r=nz
+printf "%s|%s|%s|%s\n" "$r" "$PWD" "$(cat "$TMPDIR/em.out")" "${EM_WORKSPACE+leak}${EM_SESSION_ID+leak}${ws+leak}${id+leak}${f+leak}"' x "${@:2}"
+}
 
 case_s1() {
   new_case s1; base
-  local fn='em() { . "${EM_CONFIG_DIR:-$HOME/.config/em}/config" && cd "$EM_WORKSPACE" && claude --resume "${EM_SESSION_ID:-em}" "$@"; }'
+  local fn='em() { local f="${EM_CONFIG_DIR:-$HOME/.config/em}/config" ws id; ws="$(. "$f" && printf %s "$EM_WORKSPACE")" && id="$(. "$f" && printf %s "$EM_SESSION_ID")" && [ -n "$ws" ] && cd "$ws" && claude --resume "${id:-em}" "$@"; }'
   printf '#!/bin/sh\necho "$PWD: $*"\n' > "$BOX/bin/claude"; chmod +x "$BOX/bin/claude"
   rm -f "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile"
   D
@@ -804,6 +809,24 @@ case_s1() {
   unbase
   sed -i.bak "s/^EM_SESSION_ID=.*/EM_SESSION_ID='1111-aaaa'/" "$EM_CONFIG_DIR/config"
   check "id set: em resumes by id, args passed on" em_runs "$WS: --resume 1111-aaaa --model x" --model x
+  check "--em-fn prints the same function" test "$(bash "$SKILL/setup.sh" --em-fn)" = "$fn"
+  local sh
+  for sh in bash zsh; do
+    command -v "$sh" >/dev/null || continue
+    check "$sh: em cds to the session folder, sets no variables, args intact" test "$(em_in "$sh" --model 'a b')" = "0|$WS|$WS: --resume 1111-aaaa --model a b|"
+    check "$sh: missing config: em fails, no cd, no claude" test "$(EM_CONFIG_DIR="$C/none" em_in "$sh")" = "nz|/||"
+    mkdir -p "$C/lockdir"; cp "$EM_CONFIG_DIR/config" "$C/lockdir/config"; chmod 000 "$C/lockdir/config"
+    check "$sh: unreadable config: em fails, no cd" test "$(EM_CONFIG_DIR="$C/lockdir" em_in "$sh")" = "nz|/||"
+    rm -rf "$C/lockdir"
+  done
+  printf 'em() {\n  cd /x\n}\nfunction em {\n  claude\n}\n  function em() { claude; }\n\tem () { claude; }\nemacs() { :; }\nfunction emx { :; }\n' > "$HOME/.bash_profile"
+  D
+  check "multi-line em() reported as a definition" out_has "! $HOME/.bash_profile:1 has a different em(); replace that em() definition (it starts there) with the one above:"
+  check "function em { reported as a definition" out_has "! $HOME/.bash_profile:4 has a different em(); replace that em() definition (it starts there) with the one above:"
+  check "indented function em() one-liner reported as a line" out_has "! $HOME/.bash_profile:7 has a different em(); replace that line with the one above:"
+  check "tab-indented em () reported" out_has "! $HOME/.bash_profile:8 has a different em(); replace that line with the one above:"
+  check "emacs() and function emx not reported" bash -c "! grep -qE 'bash_profile:(9|10) ' '$OUT'"
+  rm -f "$HOME/.bash_profile"
   printf 'alias x=y\nem() { cd "/old/place" && claude --resume em "$@"; }\n' > "$HOME/.zshrc"
   D
   check "--defaults re-run keeps EM_SESSION_ID" test "$(cfg EM_SESSION_ID)" = 1111-aaaa
