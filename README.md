@@ -25,7 +25,7 @@ Manual route: `./install.sh`, `claude plugin marketplace add mattpocock/skills &
 First session, from your session folder:
 
 ```sh
-cd ~/Workspace && claude -n em
+cd ~/Workspace && claude
 ```
 
 Inside the Claude session, call the em skill:
@@ -34,9 +34,11 @@ Inside the Claude session, call the em skill:
 /em
 ```
 
-Started plain `claude` instead? Run `/rename em` in that session. em is one long-lived session: compacted, never cleared, so don't `/clear` it.
+em is one long-lived session: compacted, never cleared, so don't `/clear` it. `/em` saves the session's id to the config as `EM_SESSION_ID`.
 
-After that, the `em` shell shortcut (the wizard can add it) resumes it: `em() { cd ~/Workspace && claude --resume em "$@"; }`.
+After that, the `em` shell shortcut (the wizard can add it; `setup.sh` prints it and reports an out-of-date one in your shell rc) resumes that session by id from any folder, leaving you in the session folder; it sets no variables in your shell.
+
+Saved session gone (em can't resume it)? Start `claude` in the session folder, run `/em`, and answer yes to repointing `em` there.
 
 The first `/em` each day sweeps every project and plans the day. Inside the session, hand it tasks in plain words, or run:
 

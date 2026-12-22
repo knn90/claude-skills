@@ -291,15 +291,21 @@ pause
 
 stage "Shell shortcut"
 rc="$HOME/.zshrc"; [[ "${SHELL:-}" == */bash ]] && rc="$HOME/.bashrc"
-if [[ -z "${EM_WORKSPACE:-}" ]]; then
+em_fn="$(bash "$EM/setup.sh" --em-fn 2>/dev/null || true)"
+em_def_re='^[[:space:]]*(function[[:space:]]+em([[:space:]]*\(\))?|em[[:space:]]*\(\))([[:space:]{]|$)'
+if [[ -z "${EM_WORKSPACE:-}" || -z "$em_fn" ]]; then
   warn "em isn't configured yet, so no shortcut; re-run this wizard after setup"
-elif grep -qs '^em()' "$rc"; then
+elif sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' "$rc" 2>/dev/null | grep -qxF -- "$em_fn"; then
   printf '  %s✓%s em() already in %s\n' "$GREEN" "$RESET" "$rc"
+elif grep -qsE "$em_def_re" "$rc"; then
+  warn "$rc has a different em(); replace that em() definition with:"
+  note "$em_fn"
+  SKIPPED+=("shortcut: replace em() in $rc")
 else
   say "Adds to $rc:"
-  note "em() { cd \"$EM_WORKSPACE\" && claude --resume em \"\$@\"; }"
+  note "$em_fn"
   if confirm "Add it?"; then
-    printf '\nem() { cd "%s" && claude --resume em "$@"; }\n' "$EM_WORKSPACE" >> "$rc"
+    printf '\n%s\n' "$em_fn" >> "$rc"
     printf '  %s✓%s added; open a new terminal to use it\n' "$GREEN" "$RESET"
   else
     SKIPPED+=("shortcut: add em() to $rc")
@@ -320,7 +326,7 @@ fi
 pause
 
 finish
-say "Start em the first time with:  cd \"${EM_WORKSPACE:-<session folder>}\" && claude -n em   then type /em"
+say "Start em the first time with:  cd \"${EM_WORKSPACE:-<session folder>}\" && claude   then type /em (saves the id em resumes)"
 say "After that, just:              em"
 printf '\n'
 }
