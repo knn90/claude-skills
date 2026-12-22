@@ -291,15 +291,20 @@ pause
 
 stage "Shell shortcut"
 rc="$HOME/.zshrc"; [[ "${SHELL:-}" == */bash ]] && rc="$HOME/.bashrc"
+em_fn='em() { . "${EM_CONFIG_DIR:-$HOME/.config/em}/config" && cd "$EM_WORKSPACE" && claude --resume "${EM_SESSION_ID:-em}" "$@"; }'
 if [[ -z "${EM_WORKSPACE:-}" ]]; then
   warn "em isn't configured yet, so no shortcut; re-run this wizard after setup"
-elif grep -qs '^em()' "$rc"; then
+elif grep -qsxF -- "$em_fn" "$rc"; then
   printf '  %s✓%s em() already in %s\n' "$GREEN" "$RESET" "$rc"
+elif grep -qs '^em()' "$rc"; then
+  warn "$rc has a different em(); replace that line with:"
+  note "$em_fn"
+  SKIPPED+=("shortcut: replace em() in $rc")
 else
   say "Adds to $rc:"
-  note "em() { cd \"$EM_WORKSPACE\" && claude --resume em \"\$@\"; }"
+  note "$em_fn"
   if confirm "Add it?"; then
-    printf '\nem() { cd "%s" && claude --resume em "$@"; }\n' "$EM_WORKSPACE" >> "$rc"
+    printf '\n%s\n' "$em_fn" >> "$rc"
     printf '  %s✓%s added; open a new terminal to use it\n' "$GREEN" "$RESET"
   else
     SKIPPED+=("shortcut: add em() to $rc")
