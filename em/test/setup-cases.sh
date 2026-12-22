@@ -7,7 +7,7 @@ usage: setup-cases.sh [--keep] [case ...]
 
 Runs setup.sh from this checkout against throwaway workspaces, bare remotes and a fake gh,
 one sandbox per case, and checks what it leaves behind. No Claude sessions; takes seconds.
-Cases are named after the setup wizard design decisions (q2 ... q26, t1 ... t16, layout); default runs all.
+Cases are named after the setup wizard design decisions (q2 ... q26, t1 ... t16, s1, layout); default runs all.
 Touches nothing outside the sandbox: HOME, TMPDIR, EM_CONFIG_DIR and git global config are faked.
 Interactive cases need expect (ships with macOS).
 EOF
@@ -30,6 +30,7 @@ for v in $(env | sed -n 's/^\(EM_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done
 BOX="$(mktemp -d "${TMPDIR:-/tmp}/em-setup-cases.XXXXXX")"
 BOX="$(cd "$BOX" && pwd -P)"
 export HOME="$BOX/home" TMPDIR="$BOX/tmp" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$BOX/gitconfig"
+unset ZDOTDIR
 export EM_SKILL_DIR="$SKILL" FAKE_GH_REMOTES="$BOX/gh" FAKE_GH_ACCOUNTS=me FAKE_GH_PROTOCOL=https
 mkdir -p "$HOME" "$TMPDIR" "$BOX/bin" "$BOX/gh/me"
 printf '[user]\n\tname = Case\n\temail = case@example.com\n[init]\n\tdefaultBranch = main\n' > "$GIT_CONFIG_GLOBAL"
@@ -787,6 +788,40 @@ case_t16() {
   check "SKILL.md no longer mentions EM_PROJECT_GLOBS" bash -c "! grep -q EM_PROJECT_GLOBS '$SKILL/SKILL.md'"
 }
 
+em_line() { tr -d '\r' < "$OUT" | sed -n 's/^Shell function:   //p'; }
+em_runs() { (unset EM_WORKSPACE; eval "$(em_line)"; cd /; em "${@:2}") 2>&1 | grep -qxF -- "$1"; }
+
+case_s1() {
+  new_case s1; base
+  local fn='em() { . "${EM_CONFIG_DIR:-$HOME/.config/em}/config" && cd "$EM_WORKSPACE" && claude --resume "${EM_SESSION_ID:-em}" "$@"; }'
+  printf '#!/bin/sh\necho "$PWD: $*"\n' > "$BOX/bin/claude"; chmod +x "$BOX/bin/claude"
+  rm -f "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile"
+  D
+  check "prints the function that reads the config when called" test "$(em_line)" = "$fn"
+  check "no em() in rc files: nothing reported" bash -c "! grep -qE 'already in|different em' '$OUT'"
+  check "fresh config has an empty EM_SESSION_ID" grep -qx "EM_SESSION_ID=''" "$EM_CONFIG_DIR/config"
+  check "no id yet: em resumes by name in the session folder" em_runs "$WS: --resume em"
+  unbase
+  sed -i.bak "s/^EM_SESSION_ID=.*/EM_SESSION_ID='1111-aaaa'/" "$EM_CONFIG_DIR/config"
+  check "id set: em resumes by id, args passed on" em_runs "$WS: --resume 1111-aaaa --model x" --model x
+  printf 'alias x=y\nem() { cd "/old/place" && claude --resume em "$@"; }\n' > "$HOME/.zshrc"
+  D
+  check "--defaults re-run keeps EM_SESSION_ID" test "$(cfg EM_SESSION_ID)" = 1111-aaaa
+  check "stale em() reported with file and line" out_has "! $HOME/.zshrc:2 has a different em(); replace that line with the one above:"
+  check "stale em() line shown" out_has 'em() { cd "/old/place" && claude --resume em "$@"; }'
+  mkdir -p "$C/ws2"; mv "$WS/alpha" "$C/ws2/alpha"
+  printf '  %s\n' "$fn" > "$HOME/.bashrc"; rm "$HOME/.zshrc"
+  T "Folder to start EM sessions in=$C/ws2" "Wiki folder path=$C/ws2/em-wiki" "Folders to track=$C/ws2" "Apply=y"
+  check "interactive re-run applies" out_has "guard self-test passed"
+  check "interactive re-run keeps EM_SESSION_ID" test "$(cfg EM_SESSION_ID)" = 1111-aaaa
+  check "current em() reported as already there" out_has "already in $HOME/.bashrc:1"
+  check "current em(): no replace advice" out_lacks "different em()"
+  check "session folder changed: the same function follows it" em_runs "$C/ws2: --resume 1111-aaaa"
+  rm -f "$HOME/.bashrc" "$BOX/bin/claude"
+  check "SKILL.md: the session saves its own id" grep -qF "EM_SESSION_ID='\${CLAUDE_SESSION_ID}'" "$SKILL/SKILL.md"
+  check "SKILL.md no longer relies on /rename" bash -c "! grep -q '/rename' '$SKILL/SKILL.md'"
+}
+
 case_layout() {
   new_case layout
   WS="$C/Workspace"
@@ -803,7 +838,7 @@ case_layout() {
   unbase
 }
 
-ALL="basics q2 q3 q4 q5 q6 q7 q8 q12 q13 q20 q21 q22 q23 q25 q10 q16 q9 q11 q14 q15 q17 q18 q19 q24 q26 t1 t2 t3 t6 t7 t8 t9 t11 t12 t14 t15 t16 layout"
+ALL="basics q2 q3 q4 q5 q6 q7 q8 q12 q13 q20 q21 q22 q23 q25 q10 q16 q9 q11 q14 q15 q17 q18 q19 q24 q26 t1 t2 t3 t6 t7 t8 t9 t11 t12 t14 t15 t16 s1 layout"
 for c in ${CASES:-$ALL}; do "case_$c"; done
 
 echo
