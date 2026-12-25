@@ -86,6 +86,7 @@ Some procedures live in Matt Pocock's skills (plugin `mattpocock-skills@mattpoco
 - **Any PR review** (`code-review`): the brief gives the base to compare with and the ticket or spec. Done when the report has separate Standards and Spec sections, each from its own sub-agent; with no ticket or spec, the Spec section says so instead. Send it back otherwise.
 - **One ticket** (`implement` †): it runs `tdd` and `code-review` itself. A small fix skips `implement` and gets a `code-review` before merge.
 - **Bug with an unknown cause** (`diagnosing-bugs`).
+- **Research** (`research`): any question that takes reading docs, code, tickets or PRs to answer. The brief says the subagent is the skill's background agent, so it does the reading itself, and that the findings file is its report, saved in the wiki's `raw/` as above. Done when every claim cites its primary source.
 - **Retro** (`retro` †): run a retro on about one in five of your subagents' sessions, including those an `implement-spec` run dispatches. Pick first the ones where something went wrong. In place of retro's last step, decide yourself which candidates are worth pursuing, then offer them.
 - **Large chunks of work**: the spec and its tickets come from the separate session above, published to the repo's issue tracker; implement them with `implement-spec` †. A repo without `/setup-matt-pocock-skills` configured gets that first. Projects whose rules name another ticket system keep their work there.
 
