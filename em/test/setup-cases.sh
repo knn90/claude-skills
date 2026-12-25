@@ -881,6 +881,14 @@ case_s2() {
   save_id aaaa-1
   log_line false user 2026-01-01T15:00:00Z > "$P/cccc-3.jsonl"
   check "several copies: the latest" resumes cccc-3
+  save_id aaaa-1
+  chmod 500 "$EM_CONFIG_DIR"
+  check "config folder read-only: still prints the copy" resumes cccc-3
+  chmod 700 "$EM_CONFIG_DIR"
+  check "config left as it was" test "$(cfg EM_SESSION_ID)" = aaaa-1
+  sed -i.bak "s/^EM_SESSION_ID=/export &/" "$EM_CONFIG_DIR/config"
+  check "id line not recognised: says it could not update" bash -c "bash '$SKILL/session.sh' 2>&1 | grep -q 'could not update'"
+  check "no temp files left" bash -c "! ls -A '$EM_CONFIG_DIR' | grep -q '^\.config\.'"
   check "missing config: fails" bash -c "! EM_CONFIG_DIR='$C/none' bash '$SKILL/session.sh'"
   unbase
 }

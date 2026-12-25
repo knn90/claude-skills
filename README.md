@@ -53,7 +53,7 @@ The first `/em` each day sweeps every project and plans the day. Inside the sess
 
 `em/test/setup-cases.sh` runs `setup.sh` from the checkout against throwaway workspaces, bare remotes and a fake `gh`, one sandbox per case (named after the wizard design decisions), and checks what it leaves behind. No Claude sessions; seconds. Interactive cases need `expect`.
 
-Both point `EM_SKILL_DIR` at the skill under test: it tells the wiki's guard hook where `guard.sh` lives (default `~/.claude/skills/em`). It is not `CLAUDE_SKILL_DIR`, which Claude Code sets for `SKILL.md`.
+Both point `EM_SKILL_DIR` at the skill under test: it tells the wiki's guard hook where `guard.sh` lives, and `em()` where `session.sh` lives (default `~/.claude/skills/em`). It is not `CLAUDE_SKILL_DIR`, which Claude Code sets for `SKILL.md`.
 
 ### Wiki (never in this repo)
 

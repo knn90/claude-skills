@@ -15,6 +15,7 @@ case "${1:-}" in "") ;; -h|--help) usage; exit 0 ;; *) usage >&2; exit 2 ;; esac
 
 export LC_ALL=C
 CONFIG="${EM_CONFIG_DIR:-$HOME/.config/em}/config"
+[ -f "$CONFIG" ] || { echo "session.sh: $CONFIG missing; run setup.sh" >&2; exit 2; }
 saved="$(. "$CONFIG" && printf %s "${EM_SESSION_ID:-}")"
 
 log_of() { ls "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/"$1.jsonl" 2>/dev/null | head -1 || true; }
@@ -22,6 +23,13 @@ copies_of() { sed -nE 's/^\{"type":"continued-in".*"continuedInSessionId":"([0-9
 last_message() {
   { grep -E '"isSidechain":false.*"type":"(user|assistant)"' "$1" || true; } |
     { grep -oE '"uuid":"[0-9a-f-]+","timestamp":"[^"]+"' || true; } | sed 's/.*"timestamp":"//; s/"$//' | sort | tail -1
+}
+
+save() {
+  local tmp
+  tmp="$(mktemp "$(dirname "$CONFIG")/.config.XXXXXX" 2>/dev/null)" || return 1
+  sed "s/^EM_SESSION_ID=.*/EM_SESSION_ID='$1'/" "$CONFIG" > "$tmp" && grep -qx "EM_SESSION_ID='$1'" "$tmp" &&
+    mv -f "$tmp" "$CONFIG" || { rm -f "$tmp"; return 1; }
 }
 
 best="$saved"
@@ -41,12 +49,10 @@ while [ -n "$queue" ]; do
 done
 
 if [ "$best" != "$saved" ]; then
-  tmp="$(mktemp "$(dirname "$CONFIG")/.config.XXXXXX")"
-  if sed "s/^EM_SESSION_ID=.*/EM_SESSION_ID='$best'/" "$CONFIG" > "$tmp" && cat "$tmp" > "$CONFIG"; then
+  if save "$best"; then
     echo "em: the session moved to $best; config updated" >&2
   else
     echo "em: the session moved to $best; could not update $CONFIG" >&2
   fi
-  rm -f "$tmp"
 fi
 printf '%s\n' "$best"

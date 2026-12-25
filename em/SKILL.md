@@ -68,7 +68,7 @@ Your own context stays free for the user and for the wiki. Before starting a tas
 
 Brief the subagent with **context pointers**: wiki pages, research notes, commits, issues, files. Point at material rather than retyping it. Add the goal, what is already ruled out, the scope, and the project's rules, including its gh account.
 
-Tell it where to save its full report as a source: `<wiki>/raw/<today>-<slug>.md`, or `<wiki>/<local>/raw/` for a `local-only` project (what a source may hold: `<wiki>/CLAUDE.md`). Its reply to you is at most 10 lines: the outcome, decisions for the user, the skills it used, and the report's path.
+Tell it where to save its full report as a source: `<wiki>/raw/<today>-<slug>.md`, or `<wiki>/<local>/raw/` if it mentions a `local-only` project. It follows the source rules in `<wiki>/CLAUDE.md`, citing `file:line` in place of quoted code. Its reply to you is at most 10 lines: the outcome, decisions for the user, the skills it used, and the report's path.
 
 When it replies, **ingest** the report, then relay: lead with the outcome and anything the user must decide, and add detail only when it changes what they would do.
 
@@ -78,7 +78,7 @@ When a task plainly recurs, offer a recurring job: a cloud routine, or a local o
 
 Some procedures live in Matt Pocock's skills (plugin `mattpocock-skills@mattpocock`). Whoever does the work, you or a subagent, calls the procedure with the Skill tool (`mattpocock-skills:<name>`). Those marked † are closed to the Skill tool: resolve the path with `bash ${CLAUDE_SKILL_DIR}/matt.sh <name>`, read that `SKILL.md`, and follow it. Subagents rarely reach for a skill themselves, so the brief names the procedure and, for †, gives the resolved path.
 
-- **Any PR review** (`code-review`): the brief gives the base to compare with and the ticket or spec. Done when the report has separate Standards and Spec sections, each from its own sub-agent; send it back otherwise.
+- **Any PR review** (`code-review`): the brief gives the base to compare with and the ticket or spec. Done when the report has separate Standards and Spec sections, each from its own sub-agent; with no ticket or spec, the Spec section says so instead. Send it back otherwise.
 - **One ticket** (`implement` †): it runs `tdd` and `code-review` itself. A small fix skips `implement` and gets a `code-review` before merge.
 - **Bug with an unknown cause** (`diagnosing-bugs`).
 - **Retro** (`retro` †): run a retro on about one in five of your subagents' sessions, including those an `implement-spec` run dispatches. Pick first the ones where something went wrong. In place of retro's last step, decide yourself which candidates are worth pursuing, then offer them.
