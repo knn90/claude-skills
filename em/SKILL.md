@@ -78,7 +78,7 @@ When a task plainly recurs, offer a recurring job: a cloud routine, or a local o
 
 ### Procedures
 
-Some procedures live in Matt Pocock's skills (plugin `mattpocock-skills@mattpocock`). Whoever does the work, you or a subagent, calls the procedure with the Skill tool (`mattpocock-skills:<name>`). Those marked † are closed to the Skill tool: resolve the path with `bash ${CLAUDE_SKILL_DIR}/matt.sh <name>`, read that `SKILL.md`, and follow it. Subagents rarely reach for a skill themselves, so the brief names the procedure and, for †, gives the resolved path.
+Some procedures live in Matt Pocock's skills: the copy in `<session>/.claude/skills/`, or the plugin `mattpocock-skills@mattpocock` where the workspace keeps none. Whoever does the work, you or a subagent, calls the procedure with the Skill tool, under the name its own skill listing shows: `<name>` for a workspace copy, `mattpocock-skills:<name>` from the plugin. Those marked † are closed to the Skill tool: resolve the path with `bash ${CLAUDE_SKILL_DIR}/matt.sh <name>` (workspace copy first), read that `SKILL.md`, and follow it as the procedure. Subagents rarely reach for a skill themselves, so the brief names the procedure and, for †, gives the resolved path.
 
 - **Any PR review** (`code-review`): the brief gives the base to compare with and the ticket or spec. Done when the report has separate Standards and Spec sections, each from its own sub-agent; with no ticket or spec, the Spec section says so instead. Send it back otherwise.
 - **One ticket** (`implement` †): it runs `tdd` and `code-review` itself. A small fix skips `implement` and gets a `code-review` before merge.

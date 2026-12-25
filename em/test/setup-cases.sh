@@ -5,9 +5,9 @@ usage() {
   cat <<'EOF'
 usage: setup-cases.sh [--keep] [case ...]
 
-Runs setup.sh and session.sh from this checkout against throwaway workspaces, bare remotes and a fake gh,
+Runs setup.sh, session.sh and matt.sh from this checkout against throwaway workspaces, bare remotes and a fake gh,
 one sandbox per case, and checks what it leaves behind. No Claude sessions; takes seconds.
-Cases: q2 ... q26 and t1 ... t16 (setup wizard design decisions), s1 (em()), s2 (session.sh), layout; default runs all.
+Cases: q2 ... q26 and t1 ... t16 (setup wizard design decisions), s1 (em()), s2 (session.sh), m1 (matt.sh), layout; default runs all.
 Touches nothing outside the sandbox: HOME, TMPDIR, EM_CONFIG_DIR and git global config are faked.
 Interactive cases need expect (ships with macOS).
 EOF
@@ -906,6 +906,21 @@ case_s2() {
   unbase
 }
 
+case_m1() {
+  new_case m1; base; D; unbase
+  local V="$WS/.claude/skills" PL="$HOME/.claude/plugins/cache/mattpocock/mattpocock-skills"
+  matt() { test "$(bash "$SKILL/matt.sh" "$1" 2>/dev/null)" = "$2"; }
+  rm -rf "$PL"
+
+  check "in neither place: fails" bash -c "! bash '$SKILL/matt.sh' implement"
+  mkdir -p "$PL/1.2.0/skills/engineering/implement" "$PL/1.10.0/skills/engineering/implement" "$PL/1.10.0/skills/engineering/retro"
+  touch "$PL/1.2.0/skills/engineering/implement/SKILL.md" "$PL/1.10.0/skills/engineering/implement/SKILL.md" "$PL/1.10.0/skills/engineering/retro/SKILL.md"
+  check "plugin only: its newest version" matt implement "$PL/1.10.0/skills/engineering/implement/SKILL.md"
+  mkdir -p "$V/implement"; touch "$V/implement/SKILL.md"
+  check "the workspace's own copy wins" matt implement "$V/implement/SKILL.md"
+  check "a skill the workspace lacks: the plugin's" matt retro "$PL/1.10.0/skills/engineering/retro/SKILL.md"
+}
+
 case_layout() {
   new_case layout
   WS="$C/Workspace"
@@ -922,7 +937,7 @@ case_layout() {
   unbase
 }
 
-ALL="basics q2 q3 q4 q5 q6 q7 q8 q12 q13 q20 q21 q22 q23 q25 q10 q16 q9 q11 q14 q15 q17 q18 q19 q24 q26 t1 t2 t3 t6 t7 t8 t9 t11 t12 t14 t15 t16 s1 s2 layout"
+ALL="basics q2 q3 q4 q5 q6 q7 q8 q12 q13 q20 q21 q22 q23 q25 q10 q16 q9 q11 q14 q15 q17 q18 q19 q24 q26 t1 t2 t3 t6 t7 t8 t9 t11 t12 t14 t15 t16 s1 s2 m1 layout"
 for c in ${CASES:-$ALL}; do "case_$c"; done
 
 echo
