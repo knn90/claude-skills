@@ -919,6 +919,13 @@ case_m1() {
   mkdir -p "$V/implement"; touch "$V/implement/SKILL.md"
   check "the workspace's own copy wins" matt implement "$V/implement/SKILL.md"
   check "a skill the workspace lacks: the plugin's" matt retro "$PL/1.10.0/skills/engineering/retro/SKILL.md"
+  check "EM_WORKSPACE in the environment: the config wins" env EM_WORKSPACE=/nowhere bash -c "[ \"\$(bash '$SKILL/matt.sh' implement)\" = '$V/implement/SKILL.md' ]"
+  touch "$V/SKILL.md"
+  check "no name given: fails" bash -c "! bash '$SKILL/matt.sh' ''"
+  printf 'X=$NOPE\nfalse\n' >> "$EM_CONFIG_DIR/config"
+  check "config with an unset variable and a failing last line: still the workspace's" matt implement "$V/implement/SKILL.md"
+  rm "$EM_CONFIG_DIR/config"
+  check "no config: the plugin's" matt implement "$PL/1.10.0/skills/engineering/implement/SKILL.md"
 }
 
 case_layout() {

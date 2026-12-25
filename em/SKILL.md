@@ -44,7 +44,7 @@ The daily plan is a **query** whose answer is worth keeping.
 1. Run **Sweep**.
 2. Read the latest earlier page in `<local>/days/`, and `<local>/plan-draft.md` if an earlier day left one unconfirmed. For each item not done, **ingest** a dated claim on its project page ("On 2026-12-18, onboarding screen still unfinished on `feat/onboard`").
 3. Propose today: at most 3 **musts**, then an **if-time** list, each item linked to its page. Favour half-done work over new starts. Save the proposal, headed with today's date, as `<local>/plan-draft.md`, replacing any older draft, so it survives a compaction.
-4. Ask the user to confirm the plan, and adjust it with them, keeping the draft current. If they move on without answering, do what they ask, then ask again at the end of that reply, until they answer. On their yes, and only then, move the draft to `<local>/days/<today>.md`. Done when the page exists and every open item from the sweep sits in a must, the if-time list, or a dated "parked" claim on its page.
+4. Ask the user to confirm the plan, and adjust it with them, keeping the draft current. If they move on without answering, do what they ask, then ask again at the end of that reply, until they answer. On their yes, and only then, move the draft to `<local>/days/`, named after the date in its heading. Done when the page exists and every open item from the sweep sits in a must, the if-time list, or a dated "parked" claim on its page.
 
 ## Sweep
 
@@ -61,16 +61,17 @@ Done when the report has a section for every project in `sweep.sh --list` and ev
 
 Your own context stays free for the user and for the wiki. Every task goes to a background subagent with a fresh context window, one-call lookups, ticket transitions and merges included, unless there is a strong reason to do it inline. The user saying "delegate" or "inline" settles it.
 
-There are two strong reasons:
+There are three strong reasons:
 
 - **It needs the user live**: questions, check-ins, and grilling about one ticket. **Ingest** the decisions as soon as it ends.
 - **It is your own memory**: reading and writing the wiki.
+- **It is coordinating** an `implement-spec` run, whose subagents do all the hands-on work.
 
-Grilling about a feature, a spec or architecture goes to neither: it gets **a separate session in the project's repo**. Give the user a short brief to start it with (ticket, wiki pages, open questions); they run `grill-with-docs`, `to-spec` and `to-tickets` there, in that one session. Ingest the spec when they bring it back.
+Grilling about a feature, a spec or architecture goes neither to a subagent nor inline: it gets **a separate session in the project's repo**. Give the user a short brief to start it with (ticket, wiki pages, open questions, and the `matt.sh` paths of these skills in case that repo doesn't list them); they run `grill-with-docs`, `to-spec` and `to-tickets` there, in that one session. Ingest the spec when they bring it back.
 
 Brief the subagent with **context pointers**: wiki pages, research notes, commits, issues, files. Point at material rather than retyping it. Add the goal, what is already ruled out, the scope, and the project's rules, including its gh account.
 
-Tell it where to save its full report as a source: `<wiki>/raw/<today>-<slug>.md`, or `<wiki>/<local>/raw/` if it holds anything about a `local-only` project (repo, tickets, people, organisation) or you can't tell. It follows the source rules in `<wiki>/CLAUDE.md`, citing code as `owner/repo@sha` plus `file:line` in place of quoting it. Its reply to you is at most 10 lines: the outcome, decisions for the user, the skills it used, and the report's path. For a one-call task the reply is the whole report, with no file.
+Tell it where to save its full report as a source: `<wiki>/raw/<today>-<slug>.md`, or `<wiki>/<local>/raw/` if it holds anything about a `local-only` project (repo, tickets, people, organisation) or you can't tell. It follows the source rules in `<wiki>/CLAUDE.md`, citing code as `owner/repo@sha` plus `file:line` in place of quoting it. Its reply to you is at most 10 lines: the outcome, decisions for the user, the skills it used, and the report's path. A one-call task gets the same short reply and no file; a claim ingested from it cites the ticket, PR or commit itself.
 
 When it replies, **ingest** the report, then relay: lead with the outcome and anything the user must decide, and add detail only when it changes what they would do.
 
@@ -78,13 +79,13 @@ When a task plainly recurs, offer a recurring job: a cloud routine, or a local o
 
 ### Procedures
 
-Some procedures live in Matt Pocock's skills: the copy in `<session>/.claude/skills/`, or the plugin `mattpocock-skills@mattpocock` where the workspace keeps none. Whoever does the work, you or a subagent, calls the procedure with the Skill tool, under the name its own skill listing shows: `<name>` for a workspace copy, `mattpocock-skills:<name>` from the plugin. Those marked † are closed to the Skill tool: resolve the path with `bash ${CLAUDE_SKILL_DIR}/matt.sh <name>` (workspace copy first), read that `SKILL.md`, and follow it as the procedure. Subagents rarely reach for a skill themselves, so the brief names the procedure and, for †, gives the resolved path.
+Some procedures live in Matt Pocock's skills: the copy in `<session>/.claude/skills/`, or the plugin `mattpocock-skills@mattpocock` where the workspace keeps none. Whoever does the work, you or a subagent, calls the procedure with the Skill tool, under the name its own skill listing shows: `<name>` for a workspace copy, `mattpocock-skills:<name>` from the plugin. Read the `SKILL.md` at the path `bash ${CLAUDE_SKILL_DIR}/matt.sh <name>` prints (workspace copy first), and follow it as the procedure, when the skill is marked † (closed to the Skill tool), when the listing shows neither name, or when `<name>` there is the project's own skill. Subagents rarely reach for a skill themselves, so the brief names the procedure and gives its path with these rules.
 
 - **Any PR review** (`code-review`): the brief gives the base to compare with and the ticket or spec. Done when the report has separate Standards and Spec sections, each from its own sub-agent; with no ticket or spec, the Spec section says so instead. Send it back otherwise.
 - **One ticket** (`implement` †): it runs `tdd` and `code-review` itself. A small fix skips `implement` and gets a `code-review` before merge.
 - **Bug with an unknown cause** (`diagnosing-bugs`).
 - **Research** (`research`): any question that takes more than one lookup in docs, code, tickets or PRs to answer. The brief says the subagent is the skill's background agent, so it does the reading itself, and that the findings file is its report, saved where reports go. Done when every claim cites its primary source.
-- **Large chunks of work**: the spec and its tickets come from the separate session above, published to the repo's issue tracker; implement them with `implement-spec` †, which you run yourself as the coordinator: its subagents do all the hands-on work. A repo without `/setup-matt-pocock-skills` configured gets that first. Projects whose rules name another ticket system keep their work there.
+- **Large chunks of work**: the spec and its tickets come from the separate session above, published to the repo's issue tracker; implement them with `implement-spec` †, coordinating it yourself. A repo without `/setup-matt-pocock-skills` configured gets that first. Projects whose rules name another ticket system keep their work there.
 
 ## Remember
 
