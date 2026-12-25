@@ -5,9 +5,9 @@ usage() {
   cat <<'EOF'
 usage: setup-cases.sh [--keep] [case ...]
 
-Runs setup.sh from this checkout against throwaway workspaces, bare remotes and a fake gh,
+Runs setup.sh, session.sh and matt.sh from this checkout against throwaway workspaces, bare remotes and a fake gh,
 one sandbox per case, and checks what it leaves behind. No Claude sessions; takes seconds.
-Cases are named after the setup wizard design decisions (q2 ... q26, t1 ... t16, s1, layout); default runs all.
+Cases: q2 ... q26 and t1 ... t16 (setup wizard design decisions), s1 (em()), s2 (session.sh), m1 (matt.sh), layout; default runs all.
 Touches nothing outside the sandbox: HOME, TMPDIR, EM_CONFIG_DIR and git global config are faked.
 Interactive cases need expect (ships with macOS).
 EOF
@@ -30,7 +30,7 @@ for v in $(env | sed -n 's/^\(EM_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done
 BOX="$(mktemp -d "${TMPDIR:-/tmp}/em-setup-cases.XXXXXX")"
 BOX="$(cd "$BOX" && pwd -P)"
 export HOME="$BOX/home" TMPDIR="$BOX/tmp" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$BOX/gitconfig"
-unset ZDOTDIR
+unset ZDOTDIR CLAUDE_CONFIG_DIR
 export EM_SKILL_DIR="$SKILL" FAKE_GH_REMOTES="$BOX/gh" FAKE_GH_ACCOUNTS=me FAKE_GH_PROTOCOL=https
 mkdir -p "$HOME" "$TMPDIR" "$BOX/bin" "$BOX/gh/me"
 printf '[user]\n\tname = Case\n\temail = case@example.com\n[init]\n\tdefaultBranch = main\n' > "$GIT_CONFIG_GLOBAL"
@@ -798,7 +798,7 @@ printf "%s|%s|%s|%s\n" "$r" "$PWD" "$(cat "$TMPDIR/em.out")" "${EM_WORKSPACE+lea
 
 case_s1() {
   new_case s1; base
-  local fn='em() { local f="${EM_CONFIG_DIR:-$HOME/.config/em}/config" ws id; ws="$(. "$f" && printf %s "$EM_WORKSPACE")" && id="$(. "$f" && printf %s "$EM_SESSION_ID")" && [ -n "$ws" ] && cd "$ws" && claude --resume "${id:-em}" "$@"; }'
+  local fn='em() { local f="${EM_CONFIG_DIR:-$HOME/.config/em}/config" ws id; ws="$(. "$f" && printf %s "$EM_WORKSPACE")" && id="$(bash "${EM_SKILL_DIR:-$HOME/.claude/skills/em}/session.sh")" && [ -n "$ws" ] && cd "$ws" && claude --resume "${id:-em}" "$@"; }'
   printf '#!/bin/sh\necho "$PWD: $*"\n' > "$BOX/bin/claude"; chmod +x "$BOX/bin/claude"
   rm -f "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile"
   D
@@ -846,6 +846,88 @@ case_s1() {
   check "SKILL.md no longer relies on /rename" bash -c "! grep -q '/rename' '$SKILL/SKILL.md'"
 }
 
+log_line() { printf '{"parentUuid":null,"isSidechain":%s,"type":"%s","message":{},"uuid":"%s","timestamp":"%s"}\n' "$1" "$2" 00000000-0000 "$3"; }
+copied_to() { printf '{"type":"continued-in","timestamp":"2026-01-01T00:00:00Z","sessionId":"x","continuedInSessionId":"%s"}\n' "$1"; }
+
+case_s2() {
+  new_case s2; base; D
+  local P="$HOME/.claude/projects/-ws"
+  mkdir -p "$P"
+  save_id() { sed -i.bak "s/^EM_SESSION_ID=.*/EM_SESSION_ID='$1'/" "$EM_CONFIG_DIR/config"; }
+  resumes() { test "$(bash "$SKILL/session.sh" 2>/dev/null)" = "$1"; }
+
+  check "no id saved: prints nothing" resumes ""
+  save_id aaaa-1
+  check "no log: the saved id" resumes aaaa-1
+  { log_line false user 2026-01-01T10:00:00Z; copied_to bbbb-2; } > "$P/aaaa-1.jsonl"
+  check "copy has no log yet: the saved id" resumes aaaa-1
+  log_line false user 2026-01-01T10:00:00Z > "$P/bbbb-2.jsonl"
+  check "copy never used: the saved id" resumes aaaa-1
+  log_line true assistant 2026-01-01T11:00:00Z >> "$P/bbbb-2.jsonl"
+  log_line false system 2026-01-01T11:00:00Z >> "$P/bbbb-2.jsonl"
+  check "only subagent and system records in the copy: the saved id" resumes aaaa-1
+  cp "$EM_CONFIG_DIR/config" "$C/before"
+  log_line false assistant 2026-01-01T12:00:00Z >> "$P/bbbb-2.jsonl"
+  check "copy used since: the copy" resumes bbbb-2
+  check "the copy's id is saved, nothing else changes" test "$(diff "$C/before" "$EM_CONFIG_DIR/config" | grep '^[<>]')" = "< EM_SESSION_ID='aaaa-1'"$'\n'"> EM_SESSION_ID='bbbb-2'"
+
+  log_line false user 2026-01-01T13:00:00Z >> "$P/aaaa-1.jsonl"
+  check "copy saved, original used since: back to the original" resumes aaaa-1
+  check "the original's id is saved again" test "$(cfg EM_SESSION_ID)" = aaaa-1
+  log_line false user 2026-01-01T13:30:00Z | sed 's/^{/{"isMeta":true,/' >> "$P/bbbb-2.jsonl"
+  check "only a hidden meta record in the copy: the original" resumes aaaa-1
+  copied_to cccc-3 >> "$P/aaaa-1.jsonl"
+  copied_to dddd-4 >> "$P/bbbb-2.jsonl"
+  { log_line false user 2026-01-01T14:00:00Z; copied_to aaaa-1; } > "$P/dddd-4.jsonl"
+  check "copy of a copy, with a loop back: the latest" resumes dddd-4
+  save_id aaaa-1
+  log_line false user 2026-01-01T15:00:00Z > "$P/cccc-3.jsonl"
+  check "several copies: the latest" resumes cccc-3
+  save_id dddd-4
+  check "saved id is a copy of a sibling: the latest" resumes cccc-3
+  mkdir -p "$P-2"
+  log_line false user 2026-01-01T16:00:00Z > "$P-2/bbbb-2.jsonl"
+  check "id with logs in two project folders: the newer log counts" resumes bbbb-2
+  rm -r "$P-2"
+  save_id aaaa-1
+  mkdir "$C/dotfiles"; mv "$EM_CONFIG_DIR/config" "$C/dotfiles/config"; ln -s "$C/dotfiles/config" "$EM_CONFIG_DIR/config"
+  check "config is a symlink: the copy" resumes cccc-3
+  check "config is a symlink: link kept, target updated" bash -c "[ -L '$EM_CONFIG_DIR/config' ] && grep -qx \"EM_SESSION_ID='cccc-3'\" '$C/dotfiles/config'"
+  rm "$EM_CONFIG_DIR/config"; mv "$C/dotfiles/config" "$EM_CONFIG_DIR/config"
+  save_id aaaa-1
+  chmod 500 "$EM_CONFIG_DIR"
+  check "config folder read-only: still prints the copy" resumes cccc-3
+  chmod 700 "$EM_CONFIG_DIR"
+  check "config left as it was" test "$(cfg EM_SESSION_ID)" = aaaa-1
+  sed -i.bak "s/^EM_SESSION_ID=/export &/" "$EM_CONFIG_DIR/config"
+  check "id line not recognised: says it could not update" bash -c "bash '$SKILL/session.sh' 2>&1 | grep -q 'could not update'"
+  check "no temp files left" bash -c "! ls -A '$EM_CONFIG_DIR' | grep -q '^\.config\.'"
+  check "missing config: fails" bash -c "! EM_CONFIG_DIR='$C/none' bash '$SKILL/session.sh'"
+  unbase
+}
+
+case_m1() {
+  new_case m1; base; D; unbase
+  local V="$WS/.claude/skills" PL="$HOME/.claude/plugins/cache/mattpocock/mattpocock-skills"
+  matt() { test "$(bash "$SKILL/matt.sh" "$1" 2>/dev/null)" = "$2"; }
+  rm -rf "$PL"
+
+  check "in neither place: fails" bash -c "! bash '$SKILL/matt.sh' implement"
+  mkdir -p "$PL/1.2.0/skills/engineering/implement" "$PL/1.10.0/skills/engineering/implement" "$PL/1.10.0/skills/engineering/retro"
+  touch "$PL/1.2.0/skills/engineering/implement/SKILL.md" "$PL/1.10.0/skills/engineering/implement/SKILL.md" "$PL/1.10.0/skills/engineering/retro/SKILL.md"
+  check "plugin only: its newest version" matt implement "$PL/1.10.0/skills/engineering/implement/SKILL.md"
+  mkdir -p "$V/implement"; touch "$V/implement/SKILL.md"
+  check "the workspace's own copy wins" matt implement "$V/implement/SKILL.md"
+  check "a skill the workspace lacks: the plugin's" matt retro "$PL/1.10.0/skills/engineering/retro/SKILL.md"
+  check "EM_WORKSPACE in the environment: the config wins" env EM_WORKSPACE=/nowhere bash -c "[ \"\$(bash '$SKILL/matt.sh' implement)\" = '$V/implement/SKILL.md' ]"
+  touch "$V/SKILL.md"
+  check "no name given: fails" bash -c "! bash '$SKILL/matt.sh' ''"
+  printf 'X=$NOPE\nfalse\n' >> "$EM_CONFIG_DIR/config"
+  check "config with an unset variable and a failing last line: still the workspace's" matt implement "$V/implement/SKILL.md"
+  rm "$EM_CONFIG_DIR/config"
+  check "no config: the plugin's" matt implement "$PL/1.10.0/skills/engineering/implement/SKILL.md"
+}
+
 case_layout() {
   new_case layout
   WS="$C/Workspace"
@@ -862,7 +944,7 @@ case_layout() {
   unbase
 }
 
-ALL="basics q2 q3 q4 q5 q6 q7 q8 q12 q13 q20 q21 q22 q23 q25 q10 q16 q9 q11 q14 q15 q17 q18 q19 q24 q26 t1 t2 t3 t6 t7 t8 t9 t11 t12 t14 t15 t16 s1 layout"
+ALL="basics q2 q3 q4 q5 q6 q7 q8 q12 q13 q20 q21 q22 q23 q25 q10 q16 q9 q11 q14 q15 q17 q18 q19 q24 q26 t1 t2 t3 t6 t7 t8 t9 t11 t12 t14 t15 t16 s1 s2 m1 layout"
 for c in ${CASES:-$ALL}; do "case_$c"; done
 
 echo

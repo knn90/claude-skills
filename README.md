@@ -36,7 +36,7 @@ Inside the Claude session, call the em skill:
 
 em is one long-lived session: compacted, never cleared, so don't `/clear` it. `/em` saves the session's id to the config as `EM_SESSION_ID`.
 
-After that, the `em` shell shortcut (the wizard can add it; `setup.sh` prints it and reports an out-of-date one in your shell rc) resumes that session by id from any folder, leaving you in the session folder; it sets no variables in your shell.
+After that, the `em` shell shortcut (the wizard can add it; `setup.sh` prints it and reports an out-of-date one in your shell rc) resumes that session by id from any folder, leaving you in the session folder; it sets no variables in your shell. Claude Code can copy a session to a new id, for example when you move it to the background; `em` then opens whichever copy has the latest message.
 
 Saved session gone (em can't resume it)? Start `claude` in the session folder, run `/em`, and answer yes to repointing `em` there.
 
@@ -51,9 +51,9 @@ The first `/em` each day sweeps every project and plans the day. Inside the sess
 
 `em/test/e2e.sh` runs real headless `/em sweep` and `/em plan` sessions in a throwaway workspace (home repo + standalone repo, one local-only and one ignored project) and checks the wiki they leave. Uses your Claude account; a few minutes.
 
-`em/test/setup-cases.sh` runs `setup.sh` from the checkout against throwaway workspaces, bare remotes and a fake `gh`, one sandbox per case (named after the wizard design decisions), and checks what it leaves behind. No Claude sessions; seconds. Interactive cases need `expect`.
+`em/test/setup-cases.sh` runs `setup.sh`, `session.sh` and `matt.sh` from the checkout against throwaway workspaces, bare remotes and a fake `gh`, one sandbox per case (`q*` and `t*` are named after the wizard design decisions), and checks what it leaves behind. No Claude sessions; seconds. Interactive cases need `expect`.
 
-Both point `EM_SKILL_DIR` at the skill under test: it tells the wiki's guard hook where `guard.sh` lives (default `~/.claude/skills/em`). It is not `CLAUDE_SKILL_DIR`, which Claude Code sets for `SKILL.md`.
+Both point `EM_SKILL_DIR` at the skill under test: it tells the wiki's guard hook where `guard.sh` lives, and `em()` where `session.sh` lives (default `~/.claude/skills/em`). It is not `CLAUDE_SKILL_DIR`, which Claude Code sets for `SKILL.md`.
 
 ### Wiki (never in this repo)
 
