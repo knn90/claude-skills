@@ -42,8 +42,8 @@ Offer two routes: the user runs `bash ${CLAUDE_SKILL_DIR}/setup.sh` in a termina
 The daily plan is a **query** whose answer is worth keeping.
 
 1. Run **Sweep**.
-2. Read the latest earlier page in `<local>/days/`. For each item not done, **ingest** a dated claim on its project page ("On 2026-12-18, onboarding screen still unfinished on `feat/onboard`").
-3. Propose today: at most 3 **musts**, then an **if-time** list, each item linked to its page. Favour half-done work over new starts. Save the proposal, headed with today's date, as `<local>/plan-draft.md`, replacing any older draft: it survives a compaction, but it is not the plan until the user says yes.
+2. Read the latest earlier page in `<local>/days/`, and `<local>/plan-draft.md` if an earlier day left one unconfirmed. For each item not done, **ingest** a dated claim on its project page ("On 2026-12-18, onboarding screen still unfinished on `feat/onboard`").
+3. Propose today: at most 3 **musts**, then an **if-time** list, each item linked to its page. Favour half-done work over new starts. Save the proposal, headed with today's date, as `<local>/plan-draft.md`, replacing any older draft, so it survives a compaction.
 4. Ask the user to confirm the plan, and adjust it with them, keeping the draft current. If they move on without answering, do what they ask, then ask again at the end of that reply, until they answer. On their yes, and only then, move the draft to `<local>/days/<today>.md`. Done when the page exists and every open item from the sweep sits in a must, the if-time list, or a dated "parked" claim on its page.
 
 ## Sweep
@@ -66,13 +66,11 @@ There are two strong reasons:
 - **It needs the user live**: questions, check-ins, and grilling about one ticket. **Ingest** the decisions as soon as it ends.
 - **It is your own memory**: reading and writing the wiki.
 
-One kind of work goes to neither:
-
-- **A separate session in the project's repo**: grilling about a feature, a spec or architecture. Give the user a short brief to start it with (ticket, wiki pages, open questions); they run `grill-with-docs`, `to-spec` and `to-tickets` there, in that one session. Ingest the spec when they bring it back.
+Grilling about a feature, a spec or architecture goes to neither: it gets **a separate session in the project's repo**. Give the user a short brief to start it with (ticket, wiki pages, open questions); they run `grill-with-docs`, `to-spec` and `to-tickets` there, in that one session. Ingest the spec when they bring it back.
 
 Brief the subagent with **context pointers**: wiki pages, research notes, commits, issues, files. Point at material rather than retyping it. Add the goal, what is already ruled out, the scope, and the project's rules, including its gh account.
 
-Tell it where to save its full report as a source: `<wiki>/raw/<today>-<slug>.md`, or `<wiki>/<local>/raw/` if it holds anything about a `local-only` project (repo, tickets, people, organisation) or you can't tell. It follows the source rules in `<wiki>/CLAUDE.md`, citing code as `owner/repo@sha` plus `file:line` in place of quoting it. Its reply to you is at most 10 lines: the outcome, decisions for the user, the skills it used, and the report's path.
+Tell it where to save its full report as a source: `<wiki>/raw/<today>-<slug>.md`, or `<wiki>/<local>/raw/` if it holds anything about a `local-only` project (repo, tickets, people, organisation) or you can't tell. It follows the source rules in `<wiki>/CLAUDE.md`, citing code as `owner/repo@sha` plus `file:line` in place of quoting it. Its reply to you is at most 10 lines: the outcome, decisions for the user, the skills it used, and the report's path. For a one-call task the reply is the whole report, with no file.
 
 When it replies, **ingest** the report, then relay: lead with the outcome and anything the user must decide, and add detail only when it changes what they would do.
 
@@ -85,9 +83,9 @@ Some procedures live in Matt Pocock's skills (plugin `mattpocock-skills@mattpoco
 - **Any PR review** (`code-review`): the brief gives the base to compare with and the ticket or spec. Done when the report has separate Standards and Spec sections, each from its own sub-agent; with no ticket or spec, the Spec section says so instead. Send it back otherwise.
 - **One ticket** (`implement` †): it runs `tdd` and `code-review` itself. A small fix skips `implement` and gets a `code-review` before merge.
 - **Bug with an unknown cause** (`diagnosing-bugs`).
-- **Research** (`research`): any question that takes reading docs, code, tickets or PRs to answer. The brief says the subagent is the skill's background agent, so it does the reading itself, and that the findings file is its report, saved in the wiki's `raw/` as above. Done when every claim cites its primary source.
+- **Research** (`research`): any question that takes more than one lookup in docs, code, tickets or PRs to answer. The brief says the subagent is the skill's background agent, so it does the reading itself, and that the findings file is its report, saved where reports go. Done when every claim cites its primary source.
 - **Retro** (`retro` †): run a retro on about one in five of your subagents' sessions, including those an `implement-spec` run dispatches. Pick first the ones where something went wrong. In place of retro's last step, decide yourself which candidates are worth pursuing, then offer them.
-- **Large chunks of work**: the spec and its tickets come from the separate session above, published to the repo's issue tracker; implement them with `implement-spec` †. A repo without `/setup-matt-pocock-skills` configured gets that first. Projects whose rules name another ticket system keep their work there.
+- **Large chunks of work**: the spec and its tickets come from the separate session above, published to the repo's issue tracker; implement them with `implement-spec` †, which you run yourself as the coordinator: its subagents do all the hands-on work. A repo without `/setup-matt-pocock-skills` configured gets that first. Projects whose rules name another ticket system keep their work there.
 
 ## Remember
 
