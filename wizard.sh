@@ -260,13 +260,13 @@ bash "$REPO/install.sh" | grep -E '^(linked|backed up)' | sed 's/^/  /'
 pause
 
 stage "Matt Pocock's skills plugin"
-say "em follows procedures (retro, to-spec, implement-spec) from this plugin."
-if bash "$EM/matt.sh" retro >/dev/null 2>&1; then
+say "em follows procedures (code-review, implement, implement-spec) from this plugin."
+if bash "$EM/matt.sh" implement-spec >/dev/null 2>&1; then
   printf '  %s✓%s already installed\n' "$GREEN" "$RESET"
 elif confirm "Install mattpocock-skills from github.com/mattpocock/skills?"; then
   claude plugin marketplace add mattpocock/skills || true
   claude plugin install mattpocock-skills@mattpocock || true
-  if bash "$EM/matt.sh" retro >/dev/null 2>&1; then
+  if bash "$EM/matt.sh" implement-spec >/dev/null 2>&1; then
     printf '  %s✓%s installed\n' "$GREEN" "$RESET"
   else
     SKIPPED+=("plugin: claude plugin install mattpocock-skills@mattpocock")

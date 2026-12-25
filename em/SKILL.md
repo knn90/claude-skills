@@ -84,7 +84,6 @@ Some procedures live in Matt Pocock's skills: the copy in `<session>/.claude/ski
 - **One ticket** (`implement` †): it runs `tdd` and `code-review` itself. A small fix skips `implement` and gets a `code-review` before merge.
 - **Bug with an unknown cause** (`diagnosing-bugs`).
 - **Research** (`research`): any question that takes more than one lookup in docs, code, tickets or PRs to answer. The brief says the subagent is the skill's background agent, so it does the reading itself, and that the findings file is its report, saved where reports go. Done when every claim cites its primary source.
-- **Retro** (`retro` †): run a retro on about one in five of your subagents' sessions, including those an `implement-spec` run dispatches. Pick first the ones where something went wrong. In place of retro's last step, decide yourself which candidates are worth pursuing, then offer them.
 - **Large chunks of work**: the spec and its tickets come from the separate session above, published to the repo's issue tracker; implement them with `implement-spec` †, which you run yourself as the coordinator: its subagents do all the hands-on work. A repo without `/setup-matt-pocock-skills` configured gets that first. Projects whose rules name another ticket system keep their work there.
 
 ## Remember
