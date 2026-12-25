@@ -59,11 +59,16 @@ Done when the report has a section for every project in `sweep.sh --list` and ev
 
 ## Delegate
 
-Your own context stays free for the user and for the wiki. Before starting a task, pick who does it; the user saying "delegate" or "inline" settles it.
+Your own context stays free for the user and for the wiki. Every task goes to a background subagent with a fresh context window, lookups and research included, unless there is a strong reason to do it inline. The user saying "delegate" or "inline" settles it.
 
-- **Subagent**, in the background with a fresh context window: code changes, PR reviews, test or CI failures, root causes, research across several sources.
-- **Inline**: lookups, ticket updates, simple git, wiki writes. A task still unfinished after 5 tool calls goes to a subagent, with what you found so far.
-- **You, with the user**: questions, check-ins, and grilling about one ticket. **Ingest** the decisions as soon as it ends.
+The strong reasons:
+
+- **It needs the user live**: questions, check-ins, and grilling about one ticket. **Ingest** the decisions as soon as it ends.
+- **It is your own memory**: reading and writing the wiki.
+- **It takes one or two tool calls**, less than the brief would: one ticket's status, one transition, one merge. If it needs a third, hand it to a subagent with what you found so far.
+
+One kind of work goes to neither:
+
 - **A separate session in the project's repo**: grilling about a feature, a spec or architecture. Give the user a short brief to start it with (ticket, wiki pages, open questions); they run `grill-with-docs`, `to-spec` and `to-tickets` there, in that one session. Ingest the spec when they bring it back.
 
 Brief the subagent with **context pointers**: wiki pages, research notes, commits, issues, files. Point at material rather than retyping it. Add the goal, what is already ruled out, the scope, and the project's rules, including its gh account.
