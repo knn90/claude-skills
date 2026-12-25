@@ -7,7 +7,7 @@ usage: setup-cases.sh [--keep] [case ...]
 
 Runs setup.sh from this checkout against throwaway workspaces, bare remotes and a fake gh,
 one sandbox per case, and checks what it leaves behind. No Claude sessions; takes seconds.
-Cases are named after the setup wizard design decisions (q2 ... q26, t1 ... t16, s1, layout); default runs all.
+Cases are named after the setup wizard design decisions (q2 ... q26, t1 ... t16, s1, s2, layout); default runs all.
 Touches nothing outside the sandbox: HOME, TMPDIR, EM_CONFIG_DIR and git global config are faked.
 Interactive cases need expect (ships with macOS).
 EOF
@@ -798,7 +798,7 @@ printf "%s|%s|%s|%s\n" "$r" "$PWD" "$(cat "$TMPDIR/em.out")" "${EM_WORKSPACE+lea
 
 case_s1() {
   new_case s1; base
-  local fn='em() { local f="${EM_CONFIG_DIR:-$HOME/.config/em}/config" ws id; ws="$(. "$f" && printf %s "$EM_WORKSPACE")" && id="$(. "$f" && printf %s "$EM_SESSION_ID")" && [ -n "$ws" ] && cd "$ws" && claude --resume "${id:-em}" "$@"; }'
+  local fn='em() { local f="${EM_CONFIG_DIR:-$HOME/.config/em}/config" ws id; ws="$(. "$f" && printf %s "$EM_WORKSPACE")" && id="$(bash "${EM_SKILL_DIR:-$HOME/.claude/skills/em}/session.sh")" && [ -n "$ws" ] && cd "$ws" && claude --resume "${id:-em}" "$@"; }'
   printf '#!/bin/sh\necho "$PWD: $*"\n' > "$BOX/bin/claude"; chmod +x "$BOX/bin/claude"
   rm -f "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile"
   D
@@ -846,6 +846,45 @@ case_s1() {
   check "SKILL.md no longer relies on /rename" bash -c "! grep -q '/rename' '$SKILL/SKILL.md'"
 }
 
+log_line() { printf '{"parentUuid":null,"isSidechain":%s,"type":"%s","message":{},"uuid":"%s","timestamp":"%s"}\n' "$1" "$2" 00000000-0000 "$3"; }
+copied_to() { printf '{"type":"continued-in","timestamp":"2026-01-01T00:00:00Z","sessionId":"x","continuedInSessionId":"%s"}\n' "$1"; }
+
+case_s2() {
+  new_case s2; base; D
+  local P="$HOME/.claude/projects/-ws"
+  mkdir -p "$P"
+  save_id() { sed -i.bak "s/^EM_SESSION_ID=.*/EM_SESSION_ID='$1'/" "$EM_CONFIG_DIR/config"; }
+  resumes() { test "$(bash "$SKILL/session.sh" 2>/dev/null)" = "$1"; }
+
+  check "no id saved: prints nothing" resumes ""
+  save_id aaaa-1
+  check "no log: the saved id" resumes aaaa-1
+  { log_line false user 2026-01-01T10:00:00Z; copied_to bbbb-2; } > "$P/aaaa-1.jsonl"
+  check "copy has no log yet: the saved id" resumes aaaa-1
+  log_line false user 2026-01-01T10:00:00Z > "$P/bbbb-2.jsonl"
+  check "copy never used: the saved id" resumes aaaa-1
+  log_line true assistant 2026-01-01T11:00:00Z >> "$P/bbbb-2.jsonl"
+  log_line false system 2026-01-01T11:00:00Z >> "$P/bbbb-2.jsonl"
+  check "only subagent and system records in the copy: the saved id" resumes aaaa-1
+  cp "$EM_CONFIG_DIR/config" "$C/before"
+  log_line false assistant 2026-01-01T12:00:00Z >> "$P/bbbb-2.jsonl"
+  check "copy used since: the copy" resumes bbbb-2
+  check "the copy's id is saved, nothing else changes" test "$(diff "$C/before" "$EM_CONFIG_DIR/config" | grep '^[<>]')" = "< EM_SESSION_ID='aaaa-1'"$'\n'"> EM_SESSION_ID='bbbb-2'"
+
+  save_id aaaa-1
+  log_line false user 2026-01-01T13:00:00Z >> "$P/aaaa-1.jsonl"
+  check "original used after the copy: the original" resumes aaaa-1
+  copied_to cccc-3 >> "$P/aaaa-1.jsonl"
+  copied_to dddd-4 >> "$P/bbbb-2.jsonl"
+  { log_line false user 2026-01-01T14:00:00Z; copied_to aaaa-1; } > "$P/dddd-4.jsonl"
+  check "copy of a copy, with a loop back: the latest" resumes dddd-4
+  save_id aaaa-1
+  log_line false user 2026-01-01T15:00:00Z > "$P/cccc-3.jsonl"
+  check "several copies: the latest" resumes cccc-3
+  check "missing config: fails" bash -c "! EM_CONFIG_DIR='$C/none' bash '$SKILL/session.sh'"
+  unbase
+}
+
 case_layout() {
   new_case layout
   WS="$C/Workspace"
@@ -862,7 +901,7 @@ case_layout() {
   unbase
 }
 
-ALL="basics q2 q3 q4 q5 q6 q7 q8 q12 q13 q20 q21 q22 q23 q25 q10 q16 q9 q11 q14 q15 q17 q18 q19 q24 q26 t1 t2 t3 t6 t7 t8 t9 t11 t12 t14 t15 t16 s1 layout"
+ALL="basics q2 q3 q4 q5 q6 q7 q8 q12 q13 q20 q21 q22 q23 q25 q10 q16 q9 q11 q14 q15 q17 q18 q19 q24 q26 t1 t2 t3 t6 t7 t8 t9 t11 t12 t14 t15 t16 s1 s2 layout"
 for c in ${CASES:-$ALL}; do "case_$c"; done
 
 echo

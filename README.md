@@ -36,7 +36,7 @@ Inside the Claude session, call the em skill:
 
 em is one long-lived session: compacted, never cleared, so don't `/clear` it. `/em` saves the session's id to the config as `EM_SESSION_ID`.
 
-After that, the `em` shell shortcut (the wizard can add it; `setup.sh` prints it and reports an out-of-date one in your shell rc) resumes that session by id from any folder, leaving you in the session folder; it sets no variables in your shell.
+After that, the `em` shell shortcut (the wizard can add it; `setup.sh` prints it and reports an out-of-date one in your shell rc) resumes that session by id from any folder, leaving you in the session folder; it sets no variables in your shell. Claude Code can copy a session to a new id, for example when you move it to the background; `em` then opens whichever copy has the latest message.
 
 Saved session gone (em can't resume it)? Start `claude` in the session folder, run `/em`, and answer yes to repointing `em` there.
 

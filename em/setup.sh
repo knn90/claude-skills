@@ -18,8 +18,8 @@ The review shows old → new for changed values and marks values that came from 
 
 Writes rules.md, guard-patterns to $EM_CONFIG_DIR (default ~/.config/em), creates the wiki, tests its guard
 hook, and writes config there last: a run that stops before that leaves em not set up; re-run to finish.
-EM_SKILL_DIR (not a setup answer): where the wiki's guard hook looks for guard.sh at commit time, default
-~/.claude/skills/em; set it to run the hook from a checkout (the tests do). Not CLAUDE_SKILL_DIR, which
+EM_SKILL_DIR (not a setup answer): where the wiki's guard hook looks for guard.sh at commit time, and em() for
+session.sh, default ~/.claude/skills/em; set it to run them from a checkout (the tests do). Not CLAUDE_SKILL_DIR, which
 Claude Code sets for SKILL.md.
 
 == You ==  Who EM works for and where its sessions run
@@ -30,6 +30,7 @@ Claude Code sets for SKILL.md.
                     path is taken from the current folder. Default: the current value; else the lowest folder
                     holding the EM_TRACK entries and the wiki; else the folder around the current repo.
   EM_SESSION_ID     not asked. Id of the EM session, which em() resumes; while empty, em() resumes by the name em.
+                    If Claude Code has copied that session to a new id, em() follows it (session.sh).
                     The session saves its own id here on /em. Setup keeps the value; an em() in ~/.zshrc,
                     ~/.bashrc or ~/.bash_profile that differs from the one setup prints is reported at the end.
 
@@ -92,7 +93,7 @@ are refused (lists are space-separated; rename the folder).
 EOF
 }
 
-em_fn='em() { local f="${EM_CONFIG_DIR:-$HOME/.config/em}/config" ws id; ws="$(. "$f" && printf %s "$EM_WORKSPACE")" && id="$(. "$f" && printf %s "$EM_SESSION_ID")" && [ -n "$ws" ] && cd "$ws" && claude --resume "${id:-em}" "$@"; }'
+em_fn='em() { local f="${EM_CONFIG_DIR:-$HOME/.config/em}/config" ws id; ws="$(. "$f" && printf %s "$EM_WORKSPACE")" && id="$(bash "${EM_SKILL_DIR:-$HOME/.claude/skills/em}/session.sh")" && [ -n "$ws" ] && cd "$ws" && claude --resume "${id:-em}" "$@"; }'
 em_def_re='^[[:space:]]*(function[[:space:]]+em([[:space:]]*\(\))?|em[[:space:]]*\(\))([[:space:]{]|$)'
 
 DEFAULTS=0
