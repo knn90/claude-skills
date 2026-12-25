@@ -5,9 +5,9 @@ usage() {
   cat <<'EOF'
 usage: setup-cases.sh [--keep] [case ...]
 
-Runs setup.sh from this checkout against throwaway workspaces, bare remotes and a fake gh,
+Runs setup.sh and session.sh from this checkout against throwaway workspaces, bare remotes and a fake gh,
 one sandbox per case, and checks what it leaves behind. No Claude sessions; takes seconds.
-Cases are named after the setup wizard design decisions (q2 ... q26, t1 ... t16, s1, s2, layout); default runs all.
+Cases: q2 ... q26 and t1 ... t16 (setup wizard design decisions), s1 (em()), s2 (session.sh), layout; default runs all.
 Touches nothing outside the sandbox: HOME, TMPDIR, EM_CONFIG_DIR and git global config are faked.
 Interactive cases need expect (ships with macOS).
 EOF
@@ -30,7 +30,7 @@ for v in $(env | sed -n 's/^\(EM_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done
 BOX="$(mktemp -d "${TMPDIR:-/tmp}/em-setup-cases.XXXXXX")"
 BOX="$(cd "$BOX" && pwd -P)"
 export HOME="$BOX/home" TMPDIR="$BOX/tmp" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$BOX/gitconfig"
-unset ZDOTDIR
+unset ZDOTDIR CLAUDE_CONFIG_DIR
 export EM_SKILL_DIR="$SKILL" FAKE_GH_REMOTES="$BOX/gh" FAKE_GH_ACCOUNTS=me FAKE_GH_PROTOCOL=https
 mkdir -p "$HOME" "$TMPDIR" "$BOX/bin" "$BOX/gh/me"
 printf '[user]\n\tname = Case\n\temail = case@example.com\n[init]\n\tdefaultBranch = main\n' > "$GIT_CONFIG_GLOBAL"
@@ -871,9 +871,11 @@ case_s2() {
   check "copy used since: the copy" resumes bbbb-2
   check "the copy's id is saved, nothing else changes" test "$(diff "$C/before" "$EM_CONFIG_DIR/config" | grep '^[<>]')" = "< EM_SESSION_ID='aaaa-1'"$'\n'"> EM_SESSION_ID='bbbb-2'"
 
-  save_id aaaa-1
   log_line false user 2026-01-01T13:00:00Z >> "$P/aaaa-1.jsonl"
-  check "original used after the copy: the original" resumes aaaa-1
+  check "copy saved, original used since: back to the original" resumes aaaa-1
+  check "the original's id is saved again" test "$(cfg EM_SESSION_ID)" = aaaa-1
+  log_line false user 2026-01-01T13:30:00Z | sed 's/^{/{"isMeta":true,/' >> "$P/bbbb-2.jsonl"
+  check "only a hidden meta record in the copy: the original" resumes aaaa-1
   copied_to cccc-3 >> "$P/aaaa-1.jsonl"
   copied_to dddd-4 >> "$P/bbbb-2.jsonl"
   { log_line false user 2026-01-01T14:00:00Z; copied_to aaaa-1; } > "$P/dddd-4.jsonl"
@@ -881,6 +883,17 @@ case_s2() {
   save_id aaaa-1
   log_line false user 2026-01-01T15:00:00Z > "$P/cccc-3.jsonl"
   check "several copies: the latest" resumes cccc-3
+  save_id dddd-4
+  check "saved id is a copy of a sibling: the latest" resumes cccc-3
+  mkdir -p "$P-2"
+  log_line false user 2026-01-01T16:00:00Z > "$P-2/bbbb-2.jsonl"
+  check "id with logs in two project folders: the newer log counts" resumes bbbb-2
+  rm -r "$P-2"
+  save_id aaaa-1
+  mkdir "$C/dotfiles"; mv "$EM_CONFIG_DIR/config" "$C/dotfiles/config"; ln -s "$C/dotfiles/config" "$EM_CONFIG_DIR/config"
+  check "config is a symlink: the copy" resumes cccc-3
+  check "config is a symlink: link kept, target updated" bash -c "[ -L '$EM_CONFIG_DIR/config' ] && grep -qx \"EM_SESSION_ID='cccc-3'\" '$C/dotfiles/config'"
+  rm "$EM_CONFIG_DIR/config"; mv "$C/dotfiles/config" "$EM_CONFIG_DIR/config"
   save_id aaaa-1
   chmod 500 "$EM_CONFIG_DIR"
   check "config folder read-only: still prints the copy" resumes cccc-3

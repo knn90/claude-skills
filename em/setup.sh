@@ -30,7 +30,7 @@ Claude Code sets for SKILL.md.
                     path is taken from the current folder. Default: the current value; else the lowest folder
                     holding the EM_TRACK entries and the wiki; else the folder around the current repo.
   EM_SESSION_ID     not asked. Id of the EM session, which em() resumes; while empty, em() resumes by the name em.
-                    If Claude Code has copied that session to a new id, em() follows it (session.sh).
+                    em() looks it up with session.sh; see session.sh --help.
                     The session saves its own id here on /em. Setup keeps the value; an em() in ~/.zshrc,
                     ~/.bashrc or ~/.bash_profile that differs from the one setup prints is reported at the end.
 
